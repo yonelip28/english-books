@@ -13,8 +13,8 @@ const ROOT_STATIC_FILES = [
   "push-sw.js",
   "badge-96.png",
   "_headers",
-  "_headers.txt",
   "_redirects",
+  "privacy.html",
 ];
 
 function copyRootStaticFiles() {
@@ -32,7 +32,10 @@ export default defineConfig({
   // "classic" = React.createElement, exactly what the in-browser Babel setup produced.
   plugins: [react({ jsxRuntime: "classic" }), copyRootStaticFiles()],
   build: {
-    target: "es2020",
+    // es2022: pdfjs-dist 4.x uses top-level await. Every WebView/browser that can run this
+    // app (Chrome/Android WebView 89+, Safari 15+) supports it.
+    target: "es2022",
+    sourcemap: false, // never ship source maps - they would expose the readable source code
     chunkSizeWarningLimit: 8000, // one big app file; this is expected
   },
 });

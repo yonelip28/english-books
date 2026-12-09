@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Small status-bar icon (Android draws it white/monochrome): an open book. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,6.5C10.4,5.4 8.3,5 6,5C4.5,5 3.2,5.2 2,5.6L2,18.6C3.2,18.2 4.5,18 6,18C8.3,18 10.4,18.4 12,19.5C13.6,18.4 15.7,18 18,18C19.5,18 20.8,18.2 22,18.6L22,5.6C20.8,5.2 19.5,5 18,5C15.7,5 13.6,5.4 12,6.5Z" />
+</vector>

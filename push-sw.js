@@ -72,8 +72,8 @@ self.addEventListener("push", (event) => {
         }
       }
       const icon = (await makeTopicIcon(data.color)) || "/icon-192.png";
-      await self.registration.showNotification(data.title || "הספר שלך מוכן 📖", {
-        body: data.body || "הספר שביקשת נוצר ומחכה לך בספרייה.",
+      await self.registration.showNotification(data.title || "מוכן! 100% 📖", {
+        body: data.body || "הספר שלך מחכה לך בספרייה\nלחצו כדי להיכנס",
         icon,
         badge: "/badge-96.png", // monochrome white-on-transparent: Android shows it in the status bar
         dir: "rtl",
@@ -84,6 +84,12 @@ self.addEventListener("push", (event) => {
         // Progress updates are silent; the final message alerts (sound/vibration).
         silent: isProgress,
         renotify: !isProgress,
+        timestamp: Date.now(),
+        // the card picture (ring + percent + name) under the text — Chrome / Edge / Android; other browsers ignore it
+        ...(data.image && /^https:\/\//.test(data.image) ? { image: data.image } : {}),
+        // The "ready" message gets the same call to action as the card in the app ("היכנס") and a short double buzz;
+        // the live progress / failure notifications stay plain.
+        ...(data.kind === "failed" || isProgress ? {} : { actions: [{ action: "open", title: "היכנס" }], vibrate: [120, 60, 120] }),
         data: { url: data.url || "/", kind: data.kind || "done" },
       });
     })()

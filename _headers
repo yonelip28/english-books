@@ -1,0 +1,14 @@
+# Netlify reads THIS file (it must be named exactly "_headers", no extension).
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  X-Content-Type-Options: nosniff
+
+/push-sw.js
+  Cache-Control: no-cache
+  Service-Worker-Allowed: /

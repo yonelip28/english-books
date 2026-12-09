@@ -6,19 +6,37 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "cap:sync": "vite build && cap sync",
+    "cap:android": "vite build && cap sync android && node tools/apply-native-config.mjs android && cap open android",
+    "cap:ios": "vite build && cap sync ios && node tools/apply-native-config.mjs ios && cap open ios",
+    "test": "node --test tests/comicEngine.test.mjs tests/comicPdf.test.mjs tests/ebookImport.test.mjs tests/pushSw.test.mjs",
+    "ads:test": "node tools/set-ads.mjs test",
+    "ads:real": "node tools/set-ads.mjs real",
+    "bump:android": "node tools/bump-version.mjs android",
+    "bump:ios": "node tools/bump-version.mjs ios"
   },
   "dependencies": {
-    "firebase": "10.13.2",
+    "@capacitor-community/admob": "8.3.0",
+    "@capacitor-firebase/authentication": "^8.2.0",
+    "@capacitor/android": "^8.5.0",
+    "@capacitor/core": "^8.5.0",
+    "@capacitor/ios": "^8.5.0",
+    "@capacitor/push-notifications": "^8.0.0",
+    "firebase": "^12.6.0",
     "localforage": "1.10.0",
     "pako": "2.1.0",
-    "pdfjs-dist": "3.11.174",
+    "pdfjs-dist": "4.10.38",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "tesseract.js": "5.1.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.5.0",
     "@vitejs/plugin-react": "^4.3.1",
     "vite": "^5.4.8"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
