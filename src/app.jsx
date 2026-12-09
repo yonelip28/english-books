@@ -25605,8 +25605,6 @@ function App() {
   const appBackRef = useRef(null);
   appBackRef.current = () => {
     if (runBackLayers()) return true;
-    const ov = findTopOverlay();
-    if (ov) { closeOverlayElement(ov); return true; }
     const cur = navNowRef.current;
     const st = navStackRef.current;
     const stories = (backStateRef.current && backStateRef.current.stories) || {};
@@ -25635,12 +25633,20 @@ function App() {
     if (typeof window === "undefined" || !window.history || !window.addEventListener) return undefined;
     const hasGuard = () => { try { return !!(window.history.state && window.history.state.rrGuard); } catch (e) { return false; } };
     // Keep one extra history entry "in front" so a Back press lands on our handler instead of leaving.
-    const arm = () => { if (hasGuard()) return; try { window.history.pushState({ rrGuard: 1 }, ""); } catch (e) { /* ignore */ } };
+    // Chrome skips history entries added before the reader has touched the page, so the guard is only
+    // added after the first tap/key (and every later one is added from a page that has been touched).
+    let activated = false;
+    const arm = () => { if (!activated || hasGuard()) return; try { window.history.pushState({ rrGuard: 1 }, ""); } catch (e) { /* ignore */ } };
     __rrEnsureGuard = arm;
     if (!hasGuard()) {
       try { window.history.replaceState({ rrBase: 1 }, ""); } catch (e) { /* ignore */ }
-      arm();
     }
+    const onFirstGesture = () => {
+      activated = true;
+      ["pointerdown", "touchstart", "click", "keydown"].forEach((ev) => window.removeEventListener(ev, onFirstGesture, true));
+      arm();
+    };
+    ["pointerdown", "touchstart", "click", "keydown"].forEach((ev) => window.addEventListener(ev, onFirstGesture, true));
     let rearmTimer = null;
     const onPop = () => {
       let handled = false;
@@ -25654,6 +25660,7 @@ function App() {
     window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("popstate", onPop);
+      ["pointerdown", "touchstart", "click", "keydown"].forEach((ev) => window.removeEventListener(ev, onFirstGesture, true));
       if (rearmTimer) clearTimeout(rearmTimer);
       if (__rrEnsureGuard === arm) __rrEnsureGuard = null;
     };
