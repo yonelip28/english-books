@@ -3003,6 +3003,7 @@ function blockedByGenerationPace(estimatedWords) {
 // when the limit frees up, so the minutes shown are the real remaining wait.
 const BOOKWORM_IMG = "data:image/webp;base64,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";
 function PaceWaitDialog({ until, concurrent, maxJobs, onClose }) {
+  useBackLayer(onClose);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 5000);
@@ -19570,6 +19571,7 @@ function SecondaryButton({ children, onClick, disabled, style, className, ...res
 // ---------------------------------------------------------------------------
 
 function ApiKeyInstructionsModal({ onClose }) {
+  useBackLayer(onClose);
   const groqSteps = [
     { title: "כניסה לאתר Groq", body: "פותחים את הקישור: console.groq.com/keys ומתחברים (אפשר גם עם חשבון Google) — Groq מומלץ כאחד משני הספקים הראשיים: מהיר וחינמי.", link: "https://console.groq.com/keys" },
     { title: "יצירת מפתח", body: "לוחצים על \"Create API Key\", נותנים לו שם כלשהו (לא משנה איך יקרא) ומאשרים." },
@@ -20670,6 +20672,7 @@ function ResetDataPanel({ state, onResetState }) {
 }
 
 function OnboardingModal({ onClose, state, onRestoreState }) {
+  useBackLayer(onClose);
   const [showAboutModal, setShowAboutModal] = useState(false);
   return (
     <div
@@ -22213,6 +22216,7 @@ function comicZoomedIn() {
 }
 
 function SettingsModal({ onClose, readingPrefs, onChangeReadingPrefs, state, onRestoreState, onResetState, onChangeProfile, onOpenStory, initialTab }) {
+  useBackLayer(onClose);
   const [prefs, setPrefs] = useState(readingPrefs || defaultReadingPrefs());
   function updatePrefs(patch) {
     const next = { ...prefs, ...patch };
@@ -23217,6 +23221,7 @@ function SettingsModal({ onClose, readingPrefs, onChangeReadingPrefs, state, onR
 // Small standalone "About / Terms" popup — copyright and terms-of-use notice
 // in Hebrew and English, opened from the link at the bottom of Settings.
 function AboutTermsModal({ onClose }) {
+  useBackLayer(onClose);
   return (
     <div
       style={{
@@ -23260,8 +23265,6 @@ function AboutTermsModal({ onClose }) {
         <div style={{ marginTop: 16, textAlign: "center" }}>
           <a
             href="https://englishbook28.netlify.app/privacy.html"
-            target="_blank"
-            rel="noopener noreferrer"
             style={{ color: "#3E7C74", fontSize: 13.5, fontWeight: 700, textDecoration: "underline" }}
           >
             מדיניות ופרטיות
@@ -23277,6 +23280,7 @@ function AboutTermsModal({ onClose }) {
 }
 
 function WordPopup({ popup, onClose, onSave, saved, onEdit, onPick, onAddSense }) {
+  useBackLayer(onClose);
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
   // Small "+" next to the other senses: type one more translation for this word.
@@ -24022,6 +24026,7 @@ function ComicPanel({ panel, sideOf, srcBase, savedWordsLower, phraseAnchor, onW
 // Edit sheet for ONE panel. It tells the reader up front what the change will cost:
 // dialogue / caption edits are free (no API call at all), a visual edit redraws only this panel.
 function ComicPanelEditor({ panel, onSave, onClose }) {
+  useBackLayer(onClose);
   const [narration, setNarration] = useState(panel.narration || "");
   const [bubbles, setBubbles] = useState(() => (panel.bubbles || []).map((b) => ({ ...b })));
   const [act, setAct] = useState(panel.act || "");
@@ -25470,6 +25475,88 @@ function ClickableText({ content, source, savedWordsLower, onWordClick, onHighli
 // Main App
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// The phone's Back (Android button / swipe gesture, browser Back) works from every screen and every
+// window of the app, not only from the on-screen "back" buttons: it first closes whatever the reader
+// opened last (a game, a panel, a popup, a dialog — see useBackLayer), then goes back screen by screen
+// to the exact place the reader came from (book + chapter included), and only from the home screen with
+// nothing open does it leave the app (press twice). Done with one history "guard" entry (see App).
+// ---------------------------------------------------------------------------
+// ---- Back layers ------------------------------------------------------------------------------
+// Every window / sub-screen that can be "stepped out of" registers itself here while it is open
+// (useBackLayer). The phone's Back always goes to the TOP-most layer first, so it closes exactly what
+// the reader opened last — a game inside the games window, a chapter list inside the reader, a
+// confirmation inside settings — and only when nothing is open does it move between screens.
+const __backLayers = [];
+let __rrEnsureGuard = null;
+function useBackLayer(handler, active = true) {
+  const ref = useRef(handler);
+  ref.current = handler;
+  useEffect(() => {
+    if (!active) return undefined;
+    const layer = { fn: () => (ref.current ? ref.current() : false) };
+    __backLayers.push(layer);
+    if (__rrEnsureGuard) __rrEnsureGuard();
+    return () => {
+      const k = __backLayers.indexOf(layer);
+      if (k >= 0) __backLayers.splice(k, 1);
+    };
+  }, [active]);
+}
+function runBackLayers() {
+  for (let k = __backLayers.length - 1; k >= 0; k--) {
+    let r;
+    try { r = __backLayers[k].fn(); } catch (e) { r = undefined; }
+    if (r !== false) return true; // a layer returning false means "nothing to step out of here" -> ask the next one
+  }
+  return false;
+}
+function showBackExitToast() {
+  if (typeof document === "undefined") return;
+  try {
+    const old = document.getElementById("rr-exit-toast");
+    if (old) old.remove();
+    const t = document.createElement("div");
+    t.id = "rr-exit-toast";
+    t.setAttribute("data-rr-noback", "1");
+    t.textContent = "לחצו שוב על חזרה כדי לצאת";
+    t.style.cssText = "position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:rgba(35,52,46,0.92);color:#fff;padding:10px 18px;border-radius:999px;font-size:14px;z-index:99999;pointer-events:none;font-family:inherit;direction:rtl";
+    document.body.appendChild(t);
+    setTimeout(() => { try { t.remove(); } catch (e) { /* ignore */ } }, 2000);
+  } catch (e) { /* ignore */ }
+}
+function sameBackLocation(a, b) {
+  return !!a && !!b && a.view === b.view && (a.view !== "story" || a.storyId === b.storyId);
+}
+const BACK_CLOSE_LABEL_RE = /^(×|✕|✖|x|סגירה|סגור|ביטול|דלג|close|cancel|skip)$/i;
+function findTopOverlay() {
+  if (typeof document === "undefined") return null;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  let best = null, bestZ = -Infinity;
+  document.querySelectorAll('[style*="position: fixed"]').forEach((el) => {
+    try {
+      if (el.closest("[data-rr-noback]")) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < vw * 0.9 || r.height < vh * 0.9) return; // floating buttons, toasts, bars are not windows
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || cs.pointerEvents === "none") return;
+      const z = parseInt(cs.zIndex, 10) || 0;
+      if (!best || z > bestZ || (z === bestZ && (best.compareDocumentPosition(el) & 4 || best.contains(el)))) { best = el; bestZ = z; }
+    } catch (e) { /* skip */ }
+  });
+  return best;
+}
+function closeOverlayElement(ov) {
+  // 1) its own close / cancel / skip button
+  const btn = Array.from(ov.querySelectorAll("button, [role='button']")).find((b) => {
+    const label = ((b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent) || "").trim();
+    return BACK_CLOSE_LABEL_RE.test(label);
+  });
+  if (btn) { btn.click(); return; }
+  // 2) a tap on the dimmed background (what most windows here treat as "close")
+  ov.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+}
+
 function App() {
   const [state, setState] = useState(null);
   const [ready, setReady] = useState(false);
@@ -25482,6 +25569,96 @@ function App() {
   const [view, setView] = useState("home"); // home | story | words | library | grammar | search | publicLibrary
   const [activeStoryId, setActiveStoryId] = useState(null);
   const [activeChapterIndex, setActiveChapterIndex] = useState(0);
+
+  // ---- phone Back button / gesture ----
+  // 1) the top-most open layer (window, sub-screen, panel) closes first            -> useBackLayer
+  // 2) any other full-screen window that isn't registered is closed as a fallback  -> findTopOverlay
+  // 3) otherwise go back to the exact place the reader came from (screen + which book + which chapter),
+  //    from ANY screen to ANY screen, however it was reached (button, link, word, library, game...)
+  // 4) on the home screen with nothing open: "press again to exit"
+  const backStateRef = useRef(state);
+  backStateRef.current = state;
+  const navNowRef = useRef({ view, storyId: activeStoryId, chapter: activeChapterIndex });
+  navNowRef.current = { view, storyId: activeStoryId, chapter: activeChapterIndex };
+  const navStackRef = useRef([]); // places the reader came from, most recent last
+  const navPrevRef = useRef({ view, storyId: activeStoryId, chapter: activeChapterIndex });
+  const goingBackRef = useRef(false);
+  useEffect(() => {
+    const prev = navPrevRef.current;
+    const changed = prev.view !== view || (view === "story" && prev.storyId !== activeStoryId);
+    if (changed) {
+      const st = navStackRef.current;
+      const here = { view, storyId: activeStoryId };
+      if (view === "home") {
+        st.length = 0; // home is the root: from there Back leaves the app
+      } else if (!goingBackRef.current) {
+        if (sameBackLocation(st[st.length - 1], here)) st.pop(); // an in-app "back" button returning where we came from
+        else { st.push(prev); if (st.length > 40) st.shift(); }
+      }
+      goingBackRef.current = false;
+    }
+    navPrevRef.current = { view, storyId: activeStoryId, chapter: activeChapterIndex };
+  }, [view, activeStoryId]);
+  useEffect(() => {
+    navPrevRef.current = { ...navPrevRef.current, chapter: activeChapterIndex };
+  }, [activeChapterIndex]);
+  const appBackRef = useRef(null);
+  appBackRef.current = () => {
+    if (runBackLayers()) return true;
+    const ov = findTopOverlay();
+    if (ov) { closeOverlayElement(ov); return true; }
+    const cur = navNowRef.current;
+    const st = navStackRef.current;
+    const stories = (backStateRef.current && backStateRef.current.stories) || {};
+    let snap = null;
+    while (st.length) {
+      const c = st.pop();
+      if (sameBackLocation(c, cur)) continue;
+      if (c.view === "story" && !stories[c.storyId]) continue; // that book was deleted meanwhile
+      snap = c;
+      break;
+    }
+    if (!snap && cur.view !== "home") snap = { view: "home" };
+    if (!snap) return false; // home screen, nothing open
+    goingBackRef.current = !sameBackLocation(snap, cur);
+    if (snap.view === "story") {
+      setActiveStoryId(snap.storyId);
+      if (snap.chapter != null) setActiveChapterIndex(snap.chapter);
+    }
+    setView(snap.view);
+    setPopup(null);
+    setErrorMsg(null);
+    return true;
+  };
+  useEffect(() => { if (__rrEnsureGuard) __rrEnsureGuard(); }, [view]);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.history || !window.addEventListener) return undefined;
+    const hasGuard = () => { try { return !!(window.history.state && window.history.state.rrGuard); } catch (e) { return false; } };
+    // Keep one extra history entry "in front" so a Back press lands on our handler instead of leaving.
+    const arm = () => { if (hasGuard()) return; try { window.history.pushState({ rrGuard: 1 }, ""); } catch (e) { /* ignore */ } };
+    __rrEnsureGuard = arm;
+    if (!hasGuard()) {
+      try { window.history.replaceState({ rrBase: 1 }, ""); } catch (e) { /* ignore */ }
+      arm();
+    }
+    let rearmTimer = null;
+    const onPop = () => {
+      let handled = false;
+      try { handled = !!(appBackRef.current && appBackRef.current()); } catch (e) { handled = false; }
+      if (handled) { arm(); return; }
+      // Home, nothing open: say so, and leave the guard off for a moment so a second press really exits.
+      showBackExitToast();
+      if (rearmTimer) clearTimeout(rearmTimer);
+      rearmTimer = setTimeout(arm, 2200);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      if (rearmTimer) clearTimeout(rearmTimer);
+      if (__rrEnsureGuard === arm) __rrEnsureGuard = null;
+    };
+  }, []);
+
   // Loading status is a small, non-blocking floating indicator (not a
   // full-screen modal) — the reader can keep browsing (switch tabs, read a
   // different chapter, open the library...) while a story/chapter keeps
@@ -31007,6 +31184,7 @@ const TOUR_SLIDES = [
 
 function AppTourScreen({ onFinish }) {
   const [i, setI] = useState(0);
+  useBackLayer(() => { if (i > 0) setI(i - 1); else onFinish(); });
   const [showAboutModal, setShowAboutModal] = useState(false);
   const slide = TOUR_SLIDES[i];
   const isLast = i === TOUR_SLIDES.length - 1;
@@ -31464,6 +31642,7 @@ function HomeView({ state, onPick, onOpenSettings, onChangeLevel, onOpenStory, o
   }, []);
   const activeTab = HOME_TABS.find((t) => t.id === homeTab) || HOME_TABS[0];
   const activeSub = activeTab.subs ? activeTab.subs.find((x) => x.id === homeSub) || activeTab.subs[0] : null;
+  useBackLayer(() => { setHomeTab(HOME_TABS[0].id); setHomeSub("prose"); }, activeTab.id !== HOME_TABS[0].id);
   const visibleCats = (activeSub ? activeSub.cats : activeTab.cats).map((id) => CAT_BY_ID[id]).filter(Boolean);
   // A provider is "configured" if ANY provider in the fallback chain is
   // ready to use — not just whichever single provider happens to be the
@@ -32518,6 +32697,7 @@ function emphasizedHighlightColor(rgba) {
 // grammar rules, sentence length, passage length) and where the grammar
 // curriculum is complete — from there on only vocabulary/style keep rising.
 function LevelPickerModal({ category, current, storyLevels, onSelect, onClose }) {
+  useBackLayer(onClose);
   const [level, setLevel] = useState(current);
   const lastGrammarLevel = GRAMMAR_CURRICULUM[GRAMMAR_CURRICULUM.length - 1].level;
   const info = getLevelInfo(level);
@@ -32614,6 +32794,7 @@ function LevelPickerModal({ category, current, storyLevels, onSelect, onClose })
 }
 
 function LevelStoryChoiceModal({ level, candidates, onChoose, onClose }) {
+  useBackLayer(onClose);
   return (
     <div
       style={{
@@ -32675,6 +32856,7 @@ function LevelStoryChoiceModal({ level, candidates, onChoose, onClose }) {
 // next/previous LEVEL, or the next/previous story that already exists
 // within the CURRENT level — only shown when both are actually possible.
 function StoryNavChoiceModal({ direction, sibling, onChooseLevel, onChooseSameLevel, onClose }) {
+  useBackLayer(onClose);
   const isNext = direction > 0;
   return (
     <div
@@ -32732,6 +32914,7 @@ function StoryNavChoiceModal({ direction, sibling, onChooseLevel, onChooseSameLe
 }
 
 function ConfirmDeleteModal({ story, onClose, onConfirm }) {
+  useBackLayer(onClose);
   const [busy, setBusy] = useState(false);
   async function handleConfirm() {
     if (busy) return;
@@ -32800,6 +32983,7 @@ function ConfirmDeleteModal({ story, onClose, onConfirm }) {
 }
 
 function ConfirmDeleteWordModal({ word, onClose, onConfirm }) {
+  useBackLayer(onClose);
   return (
     <div
       style={{
@@ -32926,6 +33110,7 @@ async function ebookImagesToDataUrls(images) {
 // Import of an e-book file (EPUB / MOBI / AZW / AZW3 / KFX / TXT). Always private, so — like the link import — there is no
 // public/private switch; the notice box says so.
 function EbookImportModal({ onClose, onImport }) {
+  useBackLayer(onClose);
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
@@ -33003,6 +33188,7 @@ function EbookImportModal({ onClose, onImport }) {
 }
 
 function PdfImportModal({ onClose, onImport, comic = false }) {
+  useBackLayer(onClose);
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
@@ -33161,6 +33347,7 @@ function PdfImportModal({ onClose, onImport, comic = false }) {
 // always private, permanently. The notice box here says so explicitly
 // rather than leaving it implicit.
 function ArticleImportModal({ onClose, onImport }) {
+  useBackLayer(onClose);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
@@ -33291,6 +33478,7 @@ function ArticleImportModal({ onClose, onImport }) {
 // If the live camera isn't available (permission denied, unsupported browser,
 // no HTTPS) it offers the classic camera via onFallback instead of failing.
 function CameraScanner({ onCapture, onClose, onFallback, title = "סריקת עמוד" }) {
+  useBackLayer(onClose);
   const wrapRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -33731,6 +33919,7 @@ function ScanProgressRing({ pct }) {
 }
 
 function ScanImportModal({ onClose, onImport }) {
+  useBackLayer(onClose);
   const [bookTitle, setBookTitle] = useState("");
   // Each entry is one chapter-in-progress: { id, title, images: [{ id, dataUrl }] }
   const [chapters, setChapters] = useState(() => [{ id: uid(), title: "", images: [] }]);
@@ -34020,6 +34209,7 @@ function ScanImportModal({ onClose, onImport }) {
 // stitched into ONE piece of text on import. Meant for a quick scan-to-
 // translate/read of a worksheet, sign, or short passage — not a whole book.
 function ScanTextImportModal({ onClose, onImport }) {
+  useBackLayer(onClose);
   const [label, setLabel] = useState("");
   const [images, setImages] = useState([]); // [{ id, dataUrl }]
   const [busy, setBusy] = useState(false);
@@ -37549,8 +37739,11 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
   const toolbarBtnStyle = { padding: "6px 6px", fontSize: 11.5, flex: "1 1 0%", minWidth: 0, justifyContent: "center", gap: 4 };
   const toolbarLabelStyle = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
   const [showGrammar, setShowGrammar] = useState(false);
+  useBackLayer(() => setShowGrammar(false), showGrammar);
   const [showPoetryGrammar, setShowPoetryGrammar] = useState(false);
+  useBackLayer(() => setShowPoetryGrammar(false), showPoetryGrammar);
   const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
+  useBackLayer(() => setChapterMenuOpen(false), chapterMenuOpen);
   // Story-wide, not chapter-wide: once a grammar rule is turned on it stays
   // on as the reader moves between chapters, so "סימון דקדוק" is relevant
   // for the whole book, not just the page open when it was toggled.
@@ -37558,6 +37751,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
   const [grammarHighlights, setGrammarHighlights] = useState({});
   // { title, x, y } of the small popup shown when a highlighted word/mark is tapped.
   const [grammarTooltip, setGrammarTooltip] = useState(null);
+  useBackLayer(() => setGrammarTooltip(null), !!grammarTooltip);
   // { ruleKey, groupId } of the currently-emphasized "paired" group (e.g. a
   // rhyme pair) — set when the reader taps a highlighted span that belongs
   // to a paired rule, so every other span in that same group lights up too.
@@ -37776,6 +37970,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
   // The latest one placed (the target of "עבור למיקום אחרון").
   const bookmark = bookmarks.length ? bookmarks[bookmarks.length - 1] : null;
   const [showBookmarkList, setShowBookmarkList] = useState(false);
+  useBackLayer(() => setShowBookmarkList(false), showBookmarkList);
 
   // Whether the bookmarked word is CURRENTLY the exact word at the top of
   // the screen — the button should read as "pressed" (blue) only while the
@@ -38263,6 +38458,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
   // then briefly highlights the exact match, reusing the same
   // highlightRanges pipeline the grammar-highlighter already uses.
   const [bookSearchOpen, setBookSearchOpen] = useState(false);
+  useBackLayer(() => setBookSearchOpen(false), bookSearchOpen);
   const [bookSearchQuery, setBookSearchQuery] = useState("");
   const [bookSearchHit, setBookSearchHit] = useState(null); // { chapterIndex, start, end }
   const bookSearchResults = useMemo(() => {
@@ -38849,6 +39045,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
   // (from the top button or the floating one): continue from where the
   // reading stopped, or from where the reader currently is on screen.
   const [resumeMenu, setResumeMenu] = useState(null); // { top, left, width, mode } | null
+  useBackLayer(() => setResumeMenu(null), !!resumeMenu);
   // Where the read-aloud last got to in this book (kept across leaving it).
   const [savedReadPos, setSavedReadPos] = useState(() => getTtsLastPos(story.id));
   useEffect(() => {
@@ -40591,6 +40788,7 @@ function quizGroupKey(entry) {
 }
 
 function QuizModal({ words, onClose, onRecordAnswer, quizHistory, onQuizFinished, scope = null }) {
+  useBackLayer(onClose);
   // `scope` = { id, name } when the quiz is of ONE favourites folder: its history lists only that folder's quizzes.
   const inScope = (e) => !scope || (e && e.scope && e.scope.id === scope.id);
   const [mode, setMode] = useState("en2he"); // "en2he" = word→meaning, "he2en" = meaning→word
@@ -40613,6 +40811,7 @@ function QuizModal({ words, onClose, onRecordAnswer, quizHistory, onQuizFinished
   // showStats rather than a sibling of it, so "back" from a viewed quiz
   // returns to the list, not all the way out to the live flashcards.
   const [viewingHistoryId, setViewingHistoryId] = useState(null);
+  useBackLayer(() => { if (viewingHistoryId) setViewingHistoryId(null); else { setShowStats(false); setShowResults(false); } }, !!(viewingHistoryId || showStats || showResults));
   // Guards against saving the same finished session twice (e.g. if the
   // reader pages back into the last question and forward again).
   const finishedSavedRef = useRef(false);
@@ -41323,6 +41522,7 @@ const DICTIONARY_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 const dictWordKey = (x) => normWordKey(x);
 
 function DictionaryModal({ state, setState, onClose }) {
+  useBackLayer(onClose);
   // One entry per English word: the same word saved from several stories is
   // merged into a single dictionary entry (newest wording first, every other
   // sense kept). Edits and deletes act on all the saved copies at once, so
@@ -41353,6 +41553,7 @@ function DictionaryModal({ state, setState, onClose }) {
     : (lettersWithWords[0] || "A");
 
   const [showAdd, setShowAdd] = useState(false);
+  useBackLayer(() => setShowAdd(false), showAdd);
   const [newWord, setNewWord] = useState("");
   const [newTranslation, setNewTranslation] = useState("");
   const [addError, setAddError] = useState("");
@@ -41891,6 +42092,7 @@ function useLockPageScroll() {
 
 // A small window to choose which folder a word's favourite goes to — or to create a new folder (and sort the word into it).
 function FavoriteFolderSheet({ word, fav, onPick, onCreate, onRemove, onClose }) {
+  useBackLayer(onClose);
   useLockPageScroll();
   const folders = FAV.folderList(fav);
   const isFav = FAV.isFavorite(fav, word.id);
@@ -41984,12 +42186,14 @@ function FavoriteFolderSheet({ word, fav, onPick, onCreate, onRemove, onClose })
 
 // "מילים שאהבתי": a window (like the dictionary, a bit smaller) with a tab for the main page and one per folder.
 function FavoritesModal({ state, setState, onClose }) {
+  useBackLayer(onClose);
   useLockPageScroll();
   const fav = state.favorites || FAV.emptyFavorites();
   const folders = FAV.folderList(fav);
   const counts = FAV.favoriteCounts(fav, state.words || {});
   const [tab, setTab] = useState("main");
   const activeTab = tab === "main" || fav.folders[tab] ? tab : "main";
+  useBackLayer(() => setTab("main"), activeTab !== "main");
   const list = FAV.favoriteWords(fav, state.words || {}, activeTab === "main" ? null : activeTab);
   const [renaming, setRenaming] = useState(false);
   const [renameText, setRenameText] = useState("");
@@ -42625,6 +42829,7 @@ function PyramidGame({ userWords, onSaveWord }) {
   const [checked, setChecked] = useState(false); // the ✓/✗ marks are showing; tapping "בדוק" again clears them and goes back to typing
   const [savedNew, setSavedNew] = useState({}); // word -> true
   const [view, setView] = useState("play"); // "play" | "history"
+  useBackLayer(() => setView("play"), view === "history");
   const aliveRef = useRef(true);
   const keyRef = useRef(null);
   const boardBeforeRevealRef = useRef(null);
@@ -42879,6 +43084,7 @@ function SpellingGame({ userWords }) {
   const [round, setRound] = useState(0);
   const [items, setItems] = useState(() => (boot ? boot.items : buildSpellingItems(userWords)));
   const [view, setView] = useState("play"); // "play" | "history"
+  useBackLayer(() => setView("play"), view === "history");
   const [idx, setIdx] = useState(boot ? boot.idx || 0 : 0);
   const [slots, setSlots] = useState([]); // per letter box: the id of the tile placed there, or null
   const [pick, setPick] = useState(null); // the box the next letter goes into (null = the first empty one)
@@ -43236,6 +43442,7 @@ function CrosswordGame({ userWords }) {
   const [checked, setChecked] = useState(false); // the ✓/✗ marks are showing; tapping "בדוק" again clears them and goes back to writing
   const [sel, setSel] = useState(null); // { r, c, dir }
   const [view, setView] = useState("play"); // "play" | "history"
+  useBackLayer(() => setView("play"), view === "history");
   const inputRef = useRef(null);
   const clueBoxRef = useRef(null);
   const hintCacheRef = useRef({});
@@ -43774,6 +43981,7 @@ function WordSearchGame({ userWords }) {
   const [revealed, setRevealed] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [view, setView] = useState("play"); // "play" | "history"
+  useBackLayer(() => setView("play"), view === "history");
   const gameIdRef = useRef(null);
   const createdAtRef = useRef(0);
 
@@ -44510,6 +44718,7 @@ function MemoryGame({ userWords }) {
   const [moves, setMoves] = useState(0);
   const [mistakes, setMistakes] = useState(0);
   const [view, setView] = useState("play"); // "play" | "history"
+  useBackLayer(() => setView("play"), view === "history");
   const gameIdRef = useRef(null);
   const createdAtRef = useRef(0);
   const lockRef = useRef(false);
@@ -44689,7 +44898,9 @@ function DiceArt({ size = 20 }) {
 }
 
 function WordGamesModal({ words, onClose, onSaveNewWord }) {
+  useBackLayer(onClose);
   const [game, setGame] = useState(null); // null = menu | "pyramid" | "spelling"
+  useBackLayer(() => setGame(null), !!game);
   const title = game === "pyramid" ? "פירמידת מילים" : game === "spelling" ? "איות מילים" : game === "crossword" ? "תשבץ" : game === "wordsearch" ? "תפזורת" : game === "memory" ? "משחק הזיכרון" : "משחקי מילים";
   const tile = {
     display: "flex",
@@ -46550,6 +46761,7 @@ function flashSequence(pic) {
 // "כרטיסיות מילים" — flashcards over the saved words: the English word on the front; a tap flips the card to the Hebrew
 // meaning plus a picture (emoji) that stands for the word, when one fits its saved Hebrew meaning.
 function FlashcardsModal({ words, state, setState, onClose }) {
+  useBackLayer(onClose);
   const [order, setOrder] = useState(() => words.map((w, i) => i));
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -47372,6 +47584,7 @@ function libraryDateLabel(story) {
 }
 
 function SyncInfoModal({ story, onClose, onSyncNow, syncing, progressMsg, result }) {
+  useBackLayer(onClose);
   return (
     <div
       style={{
@@ -47831,6 +48044,7 @@ function bookInfoGenerate(story, cat) {
 }
 
 function BookInfoModal({ story, cat, onClose }) {
+  useBackLayer(onClose);
   const [info, setInfo] = useState(() => bookInfoOf(story) || bookInfoLocal(story, cat));
   const [status, setStatus] = useState(() => (bookInfoOf(story) ? "ready" : "loading"));
   useEffect(() => {
@@ -49018,6 +49232,7 @@ function GrammarReferenceView({ state }) {
   const overallLevel = Math.max(1, ...Object.values(state.categoryProgress).map((p) => p.level));
   const [tab, setTab] = useState("grammar"); // grammar | poetry
   const [menuOpen, setMenuOpen] = useState(false);
+  useBackLayer(() => setMenuOpen(false), menuOpen);
   const [showBackToMenu, setShowBackToMenu] = useState(false);
   // PERFORMANCE: the 59 long lesson cards below the screen are laid out and painted only when they come near it (content-visibility; the
   // browser remembers each card's real height once seen). Jumping to a lesson from the menu switches it off first, so the jump lands exactly.
