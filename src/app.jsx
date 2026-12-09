@@ -4616,13 +4616,68 @@ async function firestoreSet(config, path, fields) {
   const token = await getGoogleIdToken(config);
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
+  const body = JSON.stringify({ fields });
   const res = await fetch(`${firestoreBaseUrl(config)}/${path}?key=${encodeURIComponent(config.apiKey)}`, {
     method: "PATCH",
     headers,
-    body: JSON.stringify({ fields }),
+    body,
   });
   if (!res.ok) throw new Error(friendlyFirestoreError(res.status, true));
+  try { notePublicWriteBytes(config, path, body.length); } catch (e) { /* estimate only */ }
   return res.json();
+}
+
+// ---- size estimate of the PUBLIC catalog --------------------------------------------------
+// Everything the app writes to the shared public collections (books, covers, indexes, words,
+// flashcard emojis, fingerprints, book info) is added to the project's running "bytesUsed"
+// counter, so the total backup size in Settings includes the public part and not only private
+// backups. A document that is written again only adds the CHANGE in its size (the last size
+// counted for each path is remembered on this device). Best-effort, approximate by design.
+const PUBLIC_COUNTED_COLLECTIONS = new Set([
+  "public_library", "public_library_index", "public_library_covers", "public_library_info",
+  "public_pdf_fingerprints", "public_words", "public_words_index", "public_flash_emoji",
+]);
+const PUBLIC_BYTES_SEEN_KEY = "reader-public-bytes-seen";
+let publicBytesSeen = null;
+let publicBytesPending = new Map(); // projectId -> { config, delta }
+let publicBytesTimer = null;
+function loadPublicBytesSeen() {
+  if (publicBytesSeen) return publicBytesSeen;
+  try { publicBytesSeen = JSON.parse(localStorage.getItem(PUBLIC_BYTES_SEEN_KEY) || "{}") || {}; } catch (e) { publicBytesSeen = {}; }
+  return publicBytesSeen;
+}
+function notePublicWriteBytes(config, path, size) {
+  if (!config || !path || !PUBLIC_COUNTED_COLLECTIONS.has(String(path).split("/")[0])) return;
+  const seen = loadPublicBytesSeen();
+  const key = `${config.projectId}|${path}`;
+  const delta = size - (Number(seen[key]) || 0);
+  seen[key] = size;
+  if (!delta) return;
+  const cur = publicBytesPending.get(config.projectId) || { config, delta: 0 };
+  cur.delta += delta;
+  publicBytesPending.set(config.projectId, cur);
+  if (publicBytesTimer) return;
+  publicBytesTimer = setTimeout(flushPublicWriteBytes, 6000);
+}
+async function flushPublicWriteBytes() {
+  publicBytesTimer = null;
+  const batch = publicBytesPending;
+  publicBytesPending = new Map();
+  try {
+    const keys = Object.keys(loadPublicBytesSeen());
+    // keep the remembered-sizes table from growing without limit (an old entry only costs a one-time re-count)
+    if (keys.length > 6000) {
+      const seen = loadPublicBytesSeen();
+      keys.slice(0, keys.length - 4000).forEach((k) => delete seen[k]);
+    }
+    localStorage.setItem(PUBLIC_BYTES_SEEN_KEY, JSON.stringify(loadPublicBytesSeen()));
+  } catch (e) { /* ignore */ }
+  const registry = getActiveProjectConfigs()[0];
+  if (!registry) return;
+  for (const { config, delta } of batch.values()) {
+    if (!delta) continue;
+    try { await addProjectBytes(registry, config.projectId, delta); } catch (e) { /* estimate only */ }
+  }
 }
 
 async function firestoreDelete(config, path) {
@@ -5650,7 +5705,7 @@ async function addProjectBytes(registryConfig, projectId, deltaBytes) {
     const doc = await firestoreGet(registryConfig, path);
     const f = (doc && doc.fields) || {};
     const current = f.bytesUsed ? parseInt(f.bytesUsed.integerValue, 10) : 0;
-    await firestoreSet(registryConfig, path, { bytesUsed: intField((Number.isFinite(current) ? current : 0) + deltaBytes) });
+    await firestoreSet(registryConfig, path, { bytesUsed: intField(Math.max(0, (Number.isFinite(current) ? current : 0) + deltaBytes)) });
   } catch (e) {
     // Same best-effort reasoning as incrementProjectUserCount.
   }
@@ -5665,14 +5720,46 @@ const FIRESTORE_FREE_TIER_BYTES = 1024 * 1024 * 1024; // 1 GiB
 // in pooled mode, or if the registry project can't be reached (e.g. not
 // signed in yet) — the caller should simply not show the line in that case
 // rather than surface an error, since this is a nice-to-have indicator.
+// Files kept by the background server (Render): Firebase Storage of every pooled project + the Oracle VM.
+// Totals only. null when the server is unreachable or still an older version that reports percentages only.
+async function getServerFileStorageUsage() {
+  if (!BACKGROUND_JOBS_BACKEND_URL) return null;
+  try {
+    const ctl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 9000) : null; // Render may be waking up
+    const res = await fetch(`${BACKGROUND_JOBS_BACKEND_URL}/api/storage/status`, ctl ? { signal: ctl.signal } : undefined);
+    if (timer) clearTimeout(timer);
+    if (!res.ok) return null;
+    const j = await res.json();
+    const rows = (j && j.backends) || [];
+    if (!rows.length || rows.some((r) => !Number.isFinite(r.quotaBytes))) return null;
+    const sum = (tier, key) => rows.filter((r) => r.tier === tier).reduce((n, r) => n + (r[key] || 0), 0);
+    return {
+      usedBytes: rows.reduce((n, r) => n + (r.usedBytes || 0), 0),
+      capBytes: rows.reduce((n, r) => n + (r.quotaBytes || 0), 0),
+      firebaseUsed: sum("firebase", "usedBytes"), firebaseCap: sum("firebase", "quotaBytes"),
+      oracleUsed: sum("oracle", "usedBytes"), oracleCap: sum("oracle", "quotaBytes"),
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
 async function getPoolStorageUsage(registryIdentity) {
   const activeConfigs = getActiveProjectConfigs();
   if (activeConfigs.length <= 1) return null;
   const registryConfig = activeConfigs[0];
   try {
-    const stats = await getProjectStats(registryConfig, activeConfigs);
-    const usedBytes = activeConfigs.reduce((sum, c) => sum + ((stats[c.projectId] && stats[c.projectId].bytesUsed) || 0), 0);
-    return { usedBytes, capBytes: activeConfigs.length * FIRESTORE_FREE_TIER_BYTES, projectCount: activeConfigs.length };
+    const [stats, files] = await Promise.all([getProjectStats(registryConfig, activeConfigs), getServerFileStorageUsage()]);
+    const dbUsed = activeConfigs.reduce((sum, c) => sum + ((stats[c.projectId] && stats[c.projectId].bytesUsed) || 0), 0);
+    const dbCap = activeConfigs.length * FIRESTORE_FREE_TIER_BYTES;
+    return {
+      // the grand total: database (private backups + the whole public catalog) + files on the server
+      usedBytes: dbUsed + (files ? files.usedBytes : 0),
+      capBytes: dbCap + (files ? files.capBytes : 0),
+      projectCount: activeConfigs.length,
+      dbUsed, dbCap, files,
+    };
   } catch (e) {
     return null;
   }
@@ -14484,6 +14571,7 @@ async function extractArticleFromHtml(html, pageUrl) {
   }
   const images = body.images.slice();
   let ogAbs = "";
+  let coverUrl = ""; // the page's main picture — becomes the book's front cover
   try { if (meta.leadImage) ogAbs = new URL(meta.leadImage, pageUrl).href; } catch (e) {}
   if (lead) {
     // The hero picture, with its caption + credit exactly as the page shows them.
@@ -14495,12 +14583,17 @@ async function extractArticleFromHtml(html, pageUrl) {
       images.unshift(entry);
     }
     entry.caption = lead.text;
+    coverUrl = entry.url;
   } else if (ogAbs) {
-    if (!images.some((im) => articleImageKey(im.url) === articleImageKey(ogAbs))) images.unshift({ offset: 0, url: ogAbs });
+    const ogHit = images.find((im) => articleImageKey(im.url) === articleImageKey(ogAbs));
+    if (!ogHit) images.unshift({ offset: 0, url: ogAbs });
+    coverUrl = ogHit ? ogHit.url : ogAbs;
   }
+  if (!coverUrl && images[0]) coverUrl = images[0].url;
   return {
     title: meta.title, author: meta.author, siteName: meta.siteName, domain: meta.domain,
     standfirst: meta.standfirst, content: body.content, images: images.slice(0, 40), styleRanges: body.styleRanges,
+    coverUrl,
   };
 }
 
@@ -14672,6 +14765,44 @@ async function resolveArticleImages(images, onProgress) {
   report(0);
   await Promise.all(Array.from({ length: Math.min(4, images.length) }, worker));
   return out;
+}
+
+// A picture (data URL or remote URL) -> a cover-sized JPEG data URL (longest side 640 px).
+// Resolves null when it cannot be read or is too small to be a cover; a remote picture the
+// browser will not let us redraw (CORS) is returned as the plain URL instead, which still shows.
+function makeBookCoverDataUrl(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    try {
+      const img = new Image();
+      const remote = !/^data:/i.test(src);
+      if (remote) img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        if (w < 200 || h < 150) return resolve(null);
+        try {
+          const k = Math.min(1, 640 / Math.max(w, h));
+          const c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(w * k));
+          c.height = Math.max(1, Math.round(h * k));
+          const ctx = c.getContext("2d");
+          ctx.fillStyle = "#fff"; // transparent PNG -> white, not black, in the JPEG
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL("image/jpeg", 0.85));
+        } catch (e) { resolve(remote ? src : null); }
+      };
+      img.onerror = () => {
+        if (!remote) return resolve(null);
+        // CORS-blocked host: show it the ordinary way (no canvas needed for a plain <img>)
+        const plain = new Image();
+        plain.onload = () => resolve((plain.naturalWidth || 0) >= 200 ? src : null);
+        plain.onerror = () => resolve(null);
+        plain.src = src;
+      };
+      img.src = src;
+    } catch (e) { resolve(null); }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -20295,8 +20426,30 @@ function BackupSettingsPanel({ state, onRestoreState, compact, autoRestoreOnSave
       )}
       {poolStorage && (
         <div style={{ fontSize: 11.5, color: "#8a9089", marginTop: 2 }}>
-          משקל גיבוי כולל (משוער, {poolStorage.projectCount} פרויקטים יחד): {formatBytes(poolStorage.usedBytes)} מתוך{" "}
+          משקל גיבוי כולל (משוער, כולל הגיבוי הציבורי והשרת): {formatBytes(poolStorage.usedBytes)} מתוך{" "}
           {formatBytes(poolStorage.capBytes)}
+        </div>
+      )}
+      {poolStorage && (
+        <div style={{ fontSize: 11, color: "#a1a79f", marginTop: 2, lineHeight: 1.6 }}>
+          <div>
+            מסד נתונים — {poolStorage.projectCount} פרויקטים יחד (גיבויים פרטיים + הקטלוג הציבורי): {formatBytes(poolStorage.dbUsed)} מתוך{" "}
+            {formatBytes(poolStorage.dbCap)}
+          </div>
+          {poolStorage.files ? (
+            <>
+              <div>
+                קבצים בשרת (Firebase Storage): {formatBytes(poolStorage.files.firebaseUsed)} מתוך {formatBytes(poolStorage.files.firebaseCap)}
+              </div>
+              {poolStorage.files.oracleCap > 0 && (
+                <div>
+                  קבצים בשרת הגיבוי (Oracle): {formatBytes(poolStorage.files.oracleUsed)} מתוך {formatBytes(poolStorage.files.oracleCap)}
+                </div>
+              )}
+            </>
+          ) : (
+            <div>נתוני שרת הקבצים (Render) לא זמינים כרגע — הסכום כולל את מסד הנתונים בלבד.</div>
+          )}
         </div>
       )}
 
@@ -23102,6 +23255,17 @@ function AboutTermsModal({ onClose }) {
           <div style={{ fontWeight: 700, marginBottom: 4 }}>Terms &amp; Copyright:</div>
           This application is provided "AS-IS" for personal use only. All source code, design, and content are protected under
           international copyright law (© 2026 Yonatan Eliyahu Lipshitz). Unauthorized copying or distribution is prohibited.
+        </div>
+
+        <div style={{ marginTop: 16, textAlign: "center" }}>
+          <a
+            href="https://englishbook28.netlify.app/privacy.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: "#3E7C74", fontSize: 13.5, fontWeight: 700, textDecoration: "underline" }}
+          >
+            מדיניות ופרטיות
+          </a>
         </div>
 
         <div style={{ marginTop: 18, textAlign: "center" }}>
@@ -27094,6 +27258,19 @@ function App() {
     const storyId = uid();
     await savePdfRawChapters(storyId, [{ title: article.title, content: article.content, images, styleRanges: article.styleRanges }]);
 
+    // The book's front cover = the article's main picture (falls back to the next pictures, if it is unusable).
+    let linkCover = null;
+    if (images.length) {
+      const coverIdx = Math.max(0, article.images.findIndex((im) => im && im.url === article.coverUrl));
+      const order = [coverIdx, ...images.map((_, i) => i).filter((i) => i !== coverIdx)].slice(0, 6);
+      for (const i of order) {
+        const src = images[i] && images[i].dataUrl;
+        if (!src) continue;
+        linkCover = await makeBookCoverDataUrl(src);
+        if (linkCover) break;
+      }
+    }
+
     const hasImages = images.length > 0;
     const chapter0 = {
       title: article.title,
@@ -27120,7 +27297,7 @@ function App() {
       isImported: true,
       isPublic: false, // hardcoded — see storyIsPublic()'s own hardcoded override too
       webSource: { url: parsedUrl.href, domain: article.domain, fetchedAt: Date.now() },
-      frontCoverImage: null,
+      frontCoverImage: linkCover || null,
       backCoverImage: null,
       totalChapters: 1,
       outline: [{ title: article.title, summary: "" }],
@@ -36623,7 +36800,7 @@ function coverCreditLine(story, category) {
 }
 
 function CoverPageView({ story, category, isFront, onBack, onToggleLiked, onTouchStart, onTouchEnd, chapterMenu, prefs }) {
-  const realImage = isFront ? story.frontCoverImage : story.backCoverImage;
+  const realImage = isFront ? story.frontCoverImage || webImportFallbackCover(story) : story.backCoverImage;
   const fallbackChapter = isFront
     ? chapterAt(story, 0)
     : story.chapters && [...story.chapters].reverse().find((c) => c && c.imageStatus === "done" && c.image);
@@ -47285,9 +47462,19 @@ function SyncInfoModal({ story, onClose, onSyncNow, syncing, progressMsg, result
 // other illustration in the book — and, when the book has no picture at all, a
 // designed title cover (see DesignedBookCover) so no tile is ever empty.
 // ---------------------------------------------------------------------------
+// A book imported from a link that was saved without a cover: use the article's main picture (first picture of chapter 1).
+function webImportFallbackCover(story) {
+  if (!story || story.categoryId !== "webImport") return null;
+  const ch = story.chapters && story.chapters[0];
+  const im = ch && Array.isArray(ch.pdfImages) ? ch.pdfImages.find((x) => x && typeof x.dataUrl === "string" && x.dataUrl) : null;
+  return im ? im.dataUrl : null;
+}
+
 function storyCoverImage(story) {
   if (!story) return null;
   if (typeof story.frontCoverImage === "string" && story.frontCoverImage) return story.frontCoverImage;
+  const webCover = webImportFallbackCover(story);
+  if (webCover) return webCover;
   const chapters = story.chapters || [];
   const firstComicPanel = (ch) => {
     if (!ch || !ch.comic || !Array.isArray(ch.comic.pages)) return null;
