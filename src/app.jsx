@@ -25641,12 +25641,11 @@ function App() {
     if (!hasGuard()) {
       try { window.history.replaceState({ rrBase: 1 }, ""); } catch (e) { /* ignore */ }
     }
-    const onFirstGesture = () => {
-      activated = true;
-      ["pointerdown", "touchstart", "click", "keydown"].forEach((ev) => window.removeEventListener(ev, onFirstGesture, true));
-      arm();
-    };
-    ["pointerdown", "touchstart", "click", "keydown"].forEach((ev) => window.addEventListener(ev, onFirstGesture, true));
+    // Touch "activation" only counts at pointerup/touchend/click (not at pointerdown), so the guard is
+    // (re)created from those events: any real tap guarantees the entry is one Chrome won't skip.
+    const GEST = ["pointerup", "touchend", "click", "keydown"];
+    const onGesture = () => { activated = true; arm(); };
+    GEST.forEach((ev) => window.addEventListener(ev, onGesture, true));
     let rearmTimer = null;
     const onPop = () => {
       let handled = false;
@@ -25660,7 +25659,7 @@ function App() {
     window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("popstate", onPop);
-      ["pointerdown", "touchstart", "click", "keydown"].forEach((ev) => window.removeEventListener(ev, onFirstGesture, true));
+      GEST.forEach((ev) => window.removeEventListener(ev, onGesture, true));
       if (rearmTimer) clearTimeout(rearmTimer);
       if (__rrEnsureGuard === arm) __rrEnsureGuard = null;
     };
