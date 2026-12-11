@@ -303,7 +303,10 @@ async function pullBackgroundDeliveries(arg) {
 // ---- remembers WHY the last background attempt fell back (shown in "בדיקת מערכת") ----
 const BG_FAILURE_KEY = "bgLastFailureV1";
 function recordBgFailure(msg) {
-  try { appStorage.setItem(BG_FAILURE_KEY, JSON.stringify({ t: Date.now(), msg: String((msg && msg.message) || msg || "") })); } catch (e) { /* ignore */ }
+  const text = String((msg && msg.message) || msg || "");
+  try { appStorage.setItem(BG_FAILURE_KEY, JSON.stringify({ t: Date.now(), msg: text })); } catch (e) { /* ignore */ }
+  // The app falls back to writing IN the app (no server, so no notification when it is left). Tell the reader why.
+  try { if (typeof window !== "undefined" && window.dispatchEvent) window.dispatchEvent(new CustomEvent("bg-fallback", { detail: text })); } catch (e) { /* ignore */ }
 }
 function readBgFailure() {
   try { return JSON.parse(appStorage.getItem(BG_FAILURE_KEY) || "null"); } catch (e) { return null; }
@@ -428,14 +431,32 @@ async function startBackgroundJob(config) {
       bookConfig: config,
     }),
   };
+  // A free-plan server that has been idle is asleep: the first request fails or answers 502/503/504 while it
+  // wakes up (about a minute). Wake it with /api/health, then try again a few times before giving up and
+  // writing the book inside the app (where nothing keeps going when the app is left and no notification comes).
+  const url = `${BACKGROUND_JOBS_BACKEND_URL}/api/jobs/generate-book`;
+  const wake = async () => {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 70000);
+    try { await fetch(`${BACKGROUND_JOBS_BACKEND_URL}/api/health`, { signal: ctl.signal }); } catch (e) { /* still asleep / blocked */ } finally { clearTimeout(t); }
+  };
   let res;
-  try {
-    // keepalive: lets the browser finish sending this even if the app is
-    // closed a split second after the tap. Some browsers refuse it for
-    // cross-site requests, so fall back to a normal request.
-    res = await fetch(`${BACKGROUND_JOBS_BACKEND_URL}/api/jobs/generate-book`, { ...reqInit, keepalive: true });
-  } catch (e) {
-    res = await fetch(`${BACKGROUND_JOBS_BACKEND_URL}/api/jobs/generate-book`, reqInit);
+  let lastNetErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) { await wake(); await new Promise((r) => setTimeout(r, 1500 * attempt)); }
+    try {
+      // keepalive: lets the browser finish sending this even if the app is closed a split second after the tap.
+      // Some browsers refuse it for cross-site requests, so fall back to a normal request.
+      try { res = await fetch(url, { ...reqInit, keepalive: true }); } catch (e1) { res = await fetch(url, reqInit); }
+    } catch (e) {
+      lastNetErr = e; res = null; continue; // no answer at all: server asleep, offline, or blocked (CORS)
+    }
+    if ([502, 503, 504].includes(res.status)) { lastNetErr = new Error(`השרת עדיין מתעורר (${res.status})`); res = null; continue; }
+    break;
+  }
+  if (!res) {
+    const why = (lastNetErr && lastNetErr.message) || "אין חיבור";
+    throw new Error(/failed to fetch|networkerror|load failed/i.test(why) ? "השרת לא ענה (כבוי, אין חיבור, או שהכתובת של האפליקציה לא מאושרת בשרת — CORS)" : why);
   }
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));
@@ -446,6 +467,24 @@ async function startBackgroundJob(config) {
 
 async function startBackgroundBookGeneration({ category, level, avoidTopics, forcedQuery, estimateSeconds }) {
   return startBackgroundJob({ kind: "book", category, level, avoidTopics, forcedQuery, estimateSeconds });
+}
+
+// When a book/chapter is written INSIDE the app and the reader has left the app meanwhile (page hidden, not closed),
+// the server is not involved, so show the "ready" notification from here (browser / installed PWA).
+async function showLocalReadyNotification(title) {
+  try {
+    if (typeof document === "undefined" || document.visibilityState !== "hidden") return;
+    if (isNativeApp()) return; // the native app has no web notifications; it relies on the server's push
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const opts = {
+      body: (title ? title + "\n" : "") + "מחכה לך בספרייה — לחצו כדי להיכנס",
+      icon: "/icon-192.png", badge: "/badge-96.png", dir: "rtl", lang: "he",
+      tag: "local-ready", renotify: true, vibrate: [120, 60, 120], data: { url: "/", kind: "done" },
+    };
+    const reg = navigator.serviceWorker && navigator.serviceWorker.getRegistration ? await navigator.serviceWorker.getRegistration() : null;
+    if (reg && reg.showNotification) await reg.showNotification("מוכן! 100% 📖", opts);
+    else new Notification("מוכן! 100% 📖", opts);
+  } catch (e) { /* best-effort */ }
 }
 
 // ---- Native push (Capacitor + Firebase Cloud Messaging) ----
@@ -15867,7 +15906,7 @@ function parseChapterJsonRaw(raw) {
       // clear, specific error instead of the raw, confusing "Unexpected
       // token" message, so this failure mode is distinguishable (in logs
       // and in the retry loop) from a real truncation.
-      const looksLikeRefusal = /^\s*(i'?m sorry|i cannot|i can'?t|sorry,|as an ai|i apologize|unfortunately,? i)/i.test(
+      const looksLikeRefusal = /^\s*(i['’‘`]?m sorry|i cannot|i can['’‘`]?t|sorry,|as an ai|i apologize|unfortunately,? i)/i.test(
         cleaned
       );
       const err = new Error(
@@ -25629,6 +25668,18 @@ function App() {
     return true;
   };
   useEffect(() => { if (__rrEnsureGuard) __rrEnsureGuard(); }, [view]);
+  const bgNoticeAtRef = useRef(0);
+  useEffect(() => {
+    const onFallback = (ev) => {
+      const now = Date.now();
+      if (now - bgNoticeAtRef.current < 60000) return;
+      bgNoticeAtRef.current = now;
+      const reason = String((ev && ev.detail) || "").replace(/^שליח[^:]*:\s*/, "").slice(0, 160);
+      setTimeout(() => setErrorMsg("היצירה ברקע בשרת לא התחילה (" + reason + "), לכן היא נכתבת בתוך האפליקציה: צריך להשאיר אותה פתוחה, ולא תגיע התראה כשזה מוכן. פרטים: הגדרות ← בדיקת מערכת."), 1500);
+    };
+    window.addEventListener("bg-fallback", onFallback);
+    return () => window.removeEventListener("bg-fallback", onFallback);
+  }, []);
   useEffect(() => {
     if (typeof window === "undefined" || !window.history || !window.addEventListener) return undefined;
     const hasGuard = () => { try { return !!(window.history.state && window.history.state.rrGuard); } catch (e) { return false; } };
@@ -25798,6 +25849,7 @@ function App() {
   const activeStoryIdRef = useRef(activeStoryId);
   activeStoryIdRef.current = activeStoryId;
   const finishLoadingSuccess = useCallback((jobId, target, title) => {
+    showLocalReadyNotification(title);
     // If the reader is already sitting on exactly this story (any
     // chapter), the freshly generated content is already in state and
     // about to re-render on its own — no "download finished, tap to
