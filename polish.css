@@ -1,0 +1,413 @@
+/* ==========================================================================
+   polish.css — visual polish & depth layer for "חדר קריאה"
+   --------------------------------------------------------------------------
+   Visual only: no layout, text, HTML or palette changes.
+   The app styles almost everything inline (style={{...}}), so this layer
+   hooks into the existing class names (.cat-card, .lib-tile, .topnav ...)
+   and into the serialized inline styles (attribute selectors), and uses
+   !important where an inline value has to be overridden.
+   To switch the whole layer off: remove the import of this file.
+   ========================================================================== */
+
+:root {
+  --rr-shadow-card: 0 4px 20px -2px rgba(0, 0, 0, 0.05), 0 2px 6px -1px rgba(0, 0, 0, 0.03);
+  --rr-shadow-lift: 0 12px 28px -4px rgba(0, 0, 0, 0.12), 0 4px 10px -2px rgba(0, 0, 0, 0.06);
+  --rr-shadow-modal: 0 24px 60px -12px rgba(0, 0, 0, 0.28), 0 8px 20px -6px rgba(0, 0, 0, 0.12);
+  --rr-rim: inset 0 1px 1px 0 rgba(255, 255, 255, 0.2);
+  --rr-hairline: rgba(0, 0, 0, 0.06);
+  --rr-ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* --- 0. Crisp text & icons --------------------------------------------- */
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+svg {
+  shape-rendering: geometricPrecision;
+}
+
+/* --- 1. Cards: micro-border + soft multi-layer elevation ---------------- */
+.cat-card,
+.lib-tile,
+div[style*="background: var(--paper-raised)"][style*="border: 1px solid var(--line)"][style*="border-radius"] {
+  border-color: var(--rr-hairline) !important;
+  box-shadow: var(--rr-shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.7) !important;
+}
+
+/* Interactive cards & book tiles: smooth lift on hover (pointer devices only) */
+.cat-card,
+.lib-tile {
+  transition: transform 0.25s var(--rr-ease), box-shadow 0.25s var(--rr-ease) !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cat-card.cat-card:hover,
+  .lib-tile.lib-tile:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--rr-shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.7) !important;
+  }
+}
+
+/* Modals: layered shadow, hairline and rim light */
+div[style*="position: fixed"][style*="inset: 0"][style*="rgba(35, 52, 46"] > div[style*="background: var(--paper)"] {
+  border: 1px solid var(--rr-hairline);
+  box-shadow: var(--rr-shadow-modal), inset 0 1px 0 rgba(255, 255, 255, 0.75) !important;
+}
+
+/* --- 2. Buttons: sheen + top rim light ---------------------------------- */
+
+/* 2a. Coloured action buttons (category teal / blue / amber …): keep each
+       button's own colour, add a soft vertical sheen on top of it. */
+button[style*="color: var(--paper)"],
+button[style*="color: rgb(255, 255, 255)"][style*="border-radius"] {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, 0.07) 100%) !important;
+  box-shadow: var(--rr-rim), 0 1px 2px rgba(0, 0, 0, 0.14), 0 6px 14px -6px rgba(0, 0, 0, 0.3) !important;
+}
+
+/* 2b. Dark-green primary buttons, selected pills, brand mark, floating
+       "resume" button: the requested vertical gradient + rim light. */
+button[style*="background: var(--ink)"],
+button[style*="background: rgb(31, 59, 54)"],
+button[style*="background: rgb(35, 52, 46)"],
+div[style*="width: 34px"][style*="background: var(--ink)"] {
+  background-image: linear-gradient(180deg, #1d3c34 0%, #132a24 100%) !important;
+  box-shadow: var(--rr-rim), 0 1px 2px rgba(0, 0, 0, 0.18), 0 6px 14px -6px rgba(19, 42, 36, 0.5) !important;
+}
+
+/* 2c. Secondary / outline buttons (top navigation etc.): paper-sheen + rim */
+button[style*="border: 1.5px solid var(--line-strong)"],
+.topnav-btn {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.12) 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+}
+
+/* Filter tags / pills with a hairline border */
+button[style*="border-radius: 999px"][style*="border: 1px solid var(--line)"] {
+  border-color: var(--rr-hairline) !important;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.1) 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.04) !important;
+}
+
+/* --- 3. Top bar / sticky headers: soft rim only (no backdrop blur: it flickers on Android) --- */
+div[style*="position: sticky"][style*="background: var(--paper-raised)"] {
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.04), 0 4px 16px -8px rgba(0, 0, 0, 0.08);
+}
+
+/* Search inputs & text fields: keep the visible border (accessibility), add
+   a recessed paper feel and a crisp hairline ring. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+textarea,
+select {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px var(--rr-hairline);
+}
+
+/* --- 2d. Book covers: diagonal sheen + depth ---------------------------- */
+div[style*="aspect-ratio: 2 / 3"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0) 50%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+/* the "read / in progress" badge stays above the sheen (action buttons already have z-index 2) */
+div[style*="aspect-ratio: 2 / 3"] > div[style*="inset-inline-end"] {
+  z-index: 2;
+}
+
+/* Shelf books: same hover lift as the library tiles */
+button > div[style*="aspect-ratio: 2 / 3"] {
+  transition: transform 0.25s var(--rr-ease), box-shadow 0.25s var(--rr-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  button:hover > div[style*="aspect-ratio: 2 / 3"] {
+    transform: translateY(-3px);
+    box-shadow: var(--rr-shadow-lift) !important;
+  }
+}
+
+/* --- Home shelf: books a bit larger (wider shelf, tighter gaps) --- */
+div[style*="rgba(160, 130, 95, 0.06)"] {
+  margin-left: -10px;
+  margin-right: -10px;
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+}
+div[style*="repeat(4, minmax(0px, 1fr))"] {
+  gap: 8px !important;
+}
+
+/* --- 4. Level tags & status badges: a touch more colour pop ------------- */
+div[style*="border-radius: 999px"][style*="IBM Plex Mono"] {
+  filter: saturate(1.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+/* --- Accessibility: no motion for people who ask for none --------------- */
+@media (prefers-reduced-motion: reduce) {
+  .cat-card.cat-card:hover,
+  .lib-tile.lib-tile:hover,
+  button:hover > div[style*="aspect-ratio: 2 / 3"] {
+    transform: none;
+  }
+  .cat-card,
+  .lib-tile,
+  button > div[style*="aspect-ratio: 2 / 3"] {
+    transition: none !important;
+  }
+}
+
+/* ==========================================================================
+   Settings dialog — "API" and "Backup & saving" tabs, restyled to match the
+   redesigned "Page display" tab: soft cards, big rounded fields, tinted tiles,
+   real switches. Visual only: every control, text and handler is unchanged.
+   Scoped to .rr-set (a wrapper added around those two tabs).
+   ========================================================================== */
+.rr-set {
+  --rr-tint: rgba(62, 124, 116, 0.09);
+  --rr-tint-line: rgba(62, 124, 116, 0.22);
+  color: var(--ink);
+}
+/* the API tab is one card; the backup tab is a stack of cards (one per panel) */
+.rr-set.rr-set-api {
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 16px 14px 18px;
+  margin-bottom: 4px;
+}
+.rr-set.rr-set-backup > div[style*="border-top: 1px solid var(--line)"] {
+  background: var(--paper-raised);
+  border: 1px solid var(--line) !important;
+  border-radius: 18px;
+  margin-top: 0 !important;
+  margin-bottom: 12px;
+  padding: 16px 14px 18px !important;
+}
+
+/* section titles get a small accent bar */
+.rr-set div[style*="Frank Ruhl Libre"][style*="font-size: 16px"] {
+  font-size: 18px !important;
+  display: flex;
+  align-items: center;
+}
+.rr-set div[style*="Frank Ruhl Libre"][style*="font-size: 16px"]::before {
+  content: "";
+  width: 6px;
+  height: 22px;
+  border-radius: 4px;
+  background: #3E7C74;
+  margin-inline-end: 10px;
+  flex-shrink: 0;
+}
+
+/* field labels and explanatory text */
+.rr-set div[style*="font-weight: 700"][style*="rgb(92, 102, 95)"] {
+  font-size: 14px !important;
+  font-weight: 800 !important;
+  color: #3f4b45 !important;
+  margin-bottom: 8px !important;
+}
+.rr-set div[style*="font-size: 11.5px"],
+.rr-set div[style*="font-size: 12px"][style*="line-height"],
+.rr-set div[style*="font-size: 12.5px"][style*="rgb(138, 144, 137)"] {
+  font-size: 12.5px !important;
+  line-height: 1.65 !important;
+}
+
+/* text fields */
+.rr-set input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+.rr-set select,
+.rr-set textarea {
+  min-height: 48px;
+  border-radius: 14px !important;
+  border: 1.5px solid var(--rr-tint-line) !important;
+  background: rgba(255, 255, 255, 0.72) !important;
+  padding: 12px 14px !important;
+  font-size: 14px !important;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.rr-set input:focus,
+.rr-set select:focus,
+.rr-set textarea:focus {
+  outline: none;
+  border-color: #3E7C74 !important;
+  box-shadow: 0 0 0 3px rgba(62, 124, 116, 0.18) !important;
+}
+
+/* buttons: big, rounded, tinted (selected / primary keep the dark green) */
+.rr-set button[style*="border: 1.5px"],
+.rr-set button[style*="background: var(--ink)"],
+.rr-set button[style*="background: rgb(139, 58, 58)"] {
+  min-height: 46px;
+  border-radius: 14px !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  justify-content: center;
+}
+.rr-set button[style*="background: transparent"][style*="border: 1.5px"],
+.rr-set button[style*="background: none"][style*="border: 1.5px"] {
+  background-color: var(--rr-tint) !important;
+  border-color: var(--rr-tint-line) !important;
+}
+.rr-set button[style*="border-radius: 999px"][style*="border: 1.5px"] {
+  padding-left: 16px !important;
+  padding-right: 16px !important;
+}
+.rr-set button[disabled] { filter: saturate(0.6); }
+
+/* inner boxes (dashed quick-connect box, restore options, confirmations) */
+.rr-set div[style*="border: 1.5px dashed"] {
+  background: var(--rr-tint) !important;
+  border: 1.5px solid var(--rr-tint-line) !important;
+  border-radius: 16px !important;
+  padding: 14px !important;
+}
+.rr-set div[style*="background: var(--paper-raised)"][style*="border: 1px solid var(--line)"][style*="border-radius: 10px"] {
+  background: var(--rr-tint) !important;
+  border: 1px solid var(--rr-tint-line) !important;
+  border-radius: 16px !important;
+  padding: 12px 14px !important;
+  box-shadow: none !important;
+}
+.rr-set div[style*="border: 1.5px solid rgb(139, 58, 58)"] {
+  border-radius: 16px !important;
+}
+
+/* checkboxes become real switches (same look as the display tab) */
+.rr-set label:has(> input[type="checkbox"]) {
+  background: var(--rr-tint);
+  border: 1.5px solid var(--rr-tint-line);
+  border-radius: 16px;
+  padding: 12px 14px;
+  align-items: center !important;
+  gap: 12px !important;
+}
+.rr-set input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 50px !important;
+  height: 30px !important;
+  min-height: 0 !important;
+  border-radius: 999px !important;
+  border: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: #c9ccc3 !important;
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.15) !important;
+  transition: background 0.18s ease;
+}
+.rr-set input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  transition: left 0.18s ease;
+}
+.rr-set input[type="checkbox"]:checked { background: #3E7C74 !important; }
+.rr-set input[type="checkbox"]:checked::after { left: 23px; }
+.rr-set label:has(> input[type="checkbox"]) { flex-direction: row-reverse; justify-content: space-between; }
+.rr-set label:has(> input[type="checkbox"]) > span { flex: 1; min-width: 0; font-size: 13px; line-height: 1.6; }
+
+/* code / path snippets */
+.rr-set code { border-radius: 12px !important; }
+
+/* ==========================================================================
+   Search page ("חיפוש ספר") — restyled to match the redesigned "Page display"
+   settings: soft cards, big rounded tinted tiles, switch, big fields.
+   Visual only. Scoped to .rr-search (wrapper added in SearchView).
+   ========================================================================== */
+.rr-search input:focus {
+  outline: none;
+  border-color: #3E7C74 !important;
+  box-shadow: 0 0 0 3px rgba(62, 124, 116, 0.18) !important;
+}
+.rr-search input::placeholder { color: #8a9089; opacity: 1; font-size: 14.5px; }
+.rr-search input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+.rr-search input[type="number"]::-webkit-outer-spin-button,
+.rr-search input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.rr-search button { -webkit-tap-highlight-color: transparent; }
+.rr-search button:not([disabled]):active { transform: scale(0.985); }
+.rr-search button[disabled] { filter: saturate(0.6); }
+@media (min-width: 700px) {
+  .rr-search { max-width: 680px; margin-inline: auto; }
+}
+
+/* ---- Search page: extra refinement layer (visual only) -------------------- */
+.rr-search > div:first-child > div:first-child {
+  background: linear-gradient(100deg, #23342E 20%, #3E7C74 100%);
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: transparent;
+  letter-spacing: -0.2px;
+}
+.rr-search > div:first-child { position: relative; padding-bottom: 14px; }
+.rr-search > div:first-child::after {
+  content: ""; position: absolute; bottom: 0; inset-inline-start: 2px;
+  width: 46px; height: 3px; border-radius: 3px;
+  background: linear-gradient(90deg, #3E7C74, rgba(62,124,116,0.15));
+}
+/* cards */
+.rr-search div[style*="border-radius: 20px"] {
+  background: linear-gradient(180deg, #FBFAF5 0%, var(--paper-raised) 100%) !important;
+  border-color: rgba(62,124,116,0.16) !important;
+  box-shadow: 0 10px 26px -14px rgba(35,52,46,0.28), 0 2px 6px -2px rgba(35,52,46,0.06), inset 0 1px 0 rgba(255,255,255,0.9) !important;
+}
+/* section accent bar */
+.rr-search span[style*="width: 6px"][style*="height: 22px"] {
+  background: linear-gradient(180deg, #4C9087, #2f6a62) !important;
+  box-shadow: 0 2px 6px rgba(62,124,116,0.35);
+}
+/* icon chips */
+.rr-search span[style*="width: 44px"][style*="height: 44px"],
+.rr-search span[style*="width: 42px"][style*="height: 42px"] {
+  background: linear-gradient(145deg, rgba(62,124,116,0.26), rgba(62,124,116,0.1)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 3px 8px -3px rgba(62,124,116,0.35);
+}
+/* inputs */
+.rr-search input {
+  box-shadow: inset 0 1px 3px rgba(35,52,46,0.08), 0 1px 0 rgba(255,255,255,0.8) !important;
+}
+/* tint buttons + tiles */
+.rr-search button[style*="rgba(62, 124, 116, 0.09)"] {
+  background: linear-gradient(180deg, rgba(62,124,116,0.12), rgba(62,124,116,0.06)) !important;
+  box-shadow: 0 1px 0 rgba(255,255,255,0.7) inset, 0 3px 8px -5px rgba(35,52,46,0.25);
+}
+.rr-search button[role="radio"][aria-checked="true"] {
+  background: linear-gradient(135deg, #2c443c 0%, #23342E 55%, #1b2a25 100%) !important;
+  box-shadow: 0 10px 22px -10px rgba(35,52,46,0.65), inset 0 1px 0 rgba(255,255,255,0.12);
+}
+.rr-search button[role="radio"][aria-checked="true"] span[style*="border-radius: 12px"] {
+  background: rgba(255,255,255,0.16) !important;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.14);
+}
+/* total tile */
+.rr-search div[style*="grid-column: 1 / -1"] {
+  background: linear-gradient(135deg, #2f4a41 0%, #23342E 60%, #1b2a25 100%) !important;
+  box-shadow: 0 10px 20px -10px rgba(35,52,46,0.6), inset 0 1px 0 rgba(255,255,255,0.1);
+}
+/* summary box */
+.rr-search div[style*="border-radius: 18px"] {
+  background: linear-gradient(160deg, rgba(62,124,116,0.13), rgba(62,124,116,0.05)) !important;
+}
+/* primary button */
+.rr-search button[style*="min-height: 56px"][style*="font-size: 17px"]:not([disabled]) {
+  background: linear-gradient(135deg, #3E7C74 0%, #2c5a53 100%) !important;
+  box-shadow: 0 12px 22px -10px rgba(47,106,98,0.75), inset 0 1px 0 rgba(255,255,255,0.22) !important;
+}
+@media (hover:hover) {
+  .rr-search button:not([disabled]):not([role="radio"][aria-checked="true"]):hover { filter: brightness(1.03); transform: translateY(-1px); }
+}
+
+/* "המילים שלי" button row: on very narrow phones drop the small icons so the row stays on one line */
+@media (max-width: 380px) { .wrow-ic { display: none !important; } }

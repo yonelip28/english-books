@@ -235,11 +235,20 @@ async function ackBgDeliveries(ids) {
 // so notifications keep working after a server change, a restart or a browser
 // subscription refresh.
 let bgPushSyncedAt = 0;
+let bgPushAutoTriedAt = 0;
 async function syncBgPushSubscription() {
   if (!BACKGROUND_JOBS_BACKEND_URL || Date.now() - bgPushSyncedAt < 6 * 60 * 60 * 1000) return;
   try {
-    const sub = await getPushSubscription();
-    if (!sub) return;
+    let sub = await getPushSubscription();
+    if (!sub) {
+      // Permission was already granted but this browser has no subscription (new site address, cleared site data,
+      // a browser that dropped it): subscribe again by itself — no tap is needed when the permission is already granted.
+      if (!isNativeApp() && typeof Notification !== "undefined" && Notification.permission === "granted" && Date.now() - bgPushAutoTriedAt > 5 * 60 * 1000) {
+        bgPushAutoTriedAt = Date.now();
+        try { await enableBackgroundGenerationNotifications(); sub = await getPushSubscription(); } catch (e) { /* the settings button still works */ }
+      }
+      if (!sub) return;
+    }
     bgPushSyncedAt = Date.now();
     if (sub.__native) {
       // Ask FCM for the current token (the "registration" listener above updates the server if it changed).
@@ -447,7 +456,12 @@ async function startBackgroundJob(config) {
     try {
       // keepalive: lets the browser finish sending this even if the app is closed a split second after the tap.
       // Some browsers refuse it for cross-site requests, so fall back to a normal request.
-      try { res = await fetch(url, { ...reqInit, keepalive: true }); } catch (e1) { res = await fetch(url, reqInit); }
+      // A hard time limit per try: a server that never answers used to leave the loading card spinning for minutes.
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 75000);
+      try {
+        try { res = await fetch(url, { ...reqInit, keepalive: true, signal: ctl.signal }); } catch (e1) { if (ctl.signal.aborted) throw e1; res = await fetch(url, { ...reqInit, signal: ctl.signal }); }
+      } finally { clearTimeout(timer); }
     } catch (e) {
       lastNetErr = e; res = null; continue; // no answer at all: server asleep, offline, or blocked (CORS)
     }
@@ -2240,13 +2254,39 @@ async function callGoogleOnce(model, apiKey, system, user, maxOutputTokens, incl
   return { text, candidate, hasCandidates: !!data?.candidates };
 }
 
+// A model name that Google does not know (404 "not found") never fixes itself, and it used to park Gemini
+// for 10 minutes after every try with NO request counted in AI Studio. Ask Google which models this key
+// can really use, switch to the newest "flash" text model, remember it, and carry on.
+async function recoverGoogleModel(apiKey, badModel) {
+  const res = await fetchWithTimeout(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(apiKey)}`, { method: "GET" }, 20000);
+  if (!res.ok) return null;
+  const data = await res.json();
+  const ver = (n) => { const m = /gemini-(\d+(?:\.\d+)?)/.exec(n); return m ? parseFloat(m[1]) : 0; };
+  const names = (data.models || [])
+    .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+    .map((m) => String(m.name || "").replace(/^models\//, ""))
+    .filter((n) => /^gemini-[\d.]+-flash(?:-\d+)?$/.test(n) && n !== badModel);
+  names.sort((a, b) => ver(b) - ver(a) || a.length - b.length);
+  return names[0] || null;
+}
+
 async function callGoogle(system, user, maxTokens, apiKey) {
-  const model = getModel("google");
+  let model = getModel("google");
 
   async function attempt(tokens) {
     try {
       return await callGoogleOnce(model, apiKey, system, user, tokens);
     } catch (e) {
+      // Unknown model name: switch to a model this key really has, once, and retry.
+      if (e.status === 404 && /not found|not supported|models\//i.test(e.detail || e.message || "")) {
+        let better = null;
+        try { better = await recoverGoogleModel(apiKey, model); } catch (re) { better = null; }
+        if (better) {
+          model = better;
+          setModel(better, "google");
+          return await callGoogleOnce(model, apiKey, system, user, tokens);
+        }
+      }
       // Request rejected outright for exceeding this model's real cap —
       // retry once with a conservative, near-universal value.
       if (e.status === 400 && isTokenLimitMessage(e.detail) && tokens > SAFE_FALLBACK_TOKENS) {
@@ -3191,6 +3231,24 @@ async function callClaudeForProviderInner(providerId, system, user, maxTokens, o
 //      it failed (see nextCooldownUntil) and we move on to the next one.
 //   4. If every configured provider fails, surface one clear combined error
 //      instead of just whichever provider happened to be tried last.
+// A short, honest description of WHY each provider is resting right now (read from the cooldown marks), so the loading
+// card says "Google: מודל לא נמצא (404)" instead of a vague "all providers are busy".
+function describeProviderProblems(chain) {
+  const KIND = { rate: "מגבלת קצב לדקה", daily: "מכסה יומית", credits: "נגמר הקרדיט", toolarge: "בקשה גדולה מדי", network: "בעיית רשת", overload: "הספק עמוס", error: "שגיאה" };
+  const out = [];
+  for (const id of chain) {
+    try {
+      const raw = localStorage.getItem(providerCooldownKey(id));
+      if (!raw) continue;
+      const c = JSON.parse(raw);
+      if (!c || !(c.until > Date.now())) continue;
+      const reason = String(c.reason || "").replace(/^API request failed:\s*/i, "").replace(/\s+/g, " ").slice(0, 110);
+      out.push(`${getProviderDisplayLabel(id)}: ${KIND[c.kind] || c.kind || "שגיאה"}${reason ? " — " + reason : ""}`);
+    } catch (e) { /* ignore */ }
+  }
+  return out.join("\n");
+}
+
 async function callClaude(system, user, maxTokens = 1000, onRateLimitWait, onQuotaWait, options = {}) {
   const chain = getFallbackChain();
   if (!chain.length) throw new MissingApiKeyError();
@@ -3242,7 +3300,7 @@ async function callClaude(system, user, maxTokens = 1000, onRateLimitWait, onQuo
             user,
             maxTokens,
             onRateLimitWait,
-            chain.length > 1 && onQuotaWait ? { hopOn429: true } : {}
+            options && options.fastFail ? { fastFail: true } : chain.length > 1 && onQuotaWait ? { hopOn429: true } : {}
           );
         } finally {
           HEAVY_IN_FLIGHT[providerId] = Math.max(0, (HEAVY_IN_FLIGHT[providerId] || 1) - 1);
@@ -3293,7 +3351,7 @@ async function callClaude(system, user, maxTokens = 1000, onRateLimitWait, onQuo
       .sort((a, b) => a.until - b.until)[0];
     const rawWaitMs = soonest ? soonest.until - Date.now() : 60000;
     const waitMs = Math.max(1500, Math.min(rawWaitMs, 3 * 60 * 1000));
-    onQuotaWait({ waitSeconds: Math.ceil(waitMs / 1000), providerLabel: soonest ? getProviderDisplayLabel(soonest.id) : null });
+    onQuotaWait({ waitSeconds: Math.ceil(waitMs / 1000), providerLabel: soonest ? getProviderDisplayLabel(soonest.id) : null, problem: describeProviderProblems(chain) });
     await sleep(waitMs);
   }
 }
@@ -12723,6 +12781,50 @@ function looksLikeBrokenGeneration(text) {
 // not fuzzy similarity) — cheap, fast, and catches the exact-or-near-exact
 // repeats this bug produces without false-positiving on normal shared
 // character names/settings.
+// Rules police, hand in hand with the writing: every piece the model adds while a chapter is still short of words
+// is screened BEFORE it is appended. Sentences that repeat what is already written (or repeat each other) and
+// empty filler sentences are dropped on the spot, so the model can never "complete" a chapter with padding.
+// When a piece is rejected, the NEXT request carries a precise instruction saying what went wrong and what to do.
+function screenContinuation(more, existing, { isPoetry, isPlay, nextBeat } = {}) {
+  const text = String(more || "").trim();
+  if (!text || isPoetry || isPlay) return { text, dropped: 0, keptWords: countWords(text), guidance: "" };
+  const norm = (x) => String(x).toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const shingles = (n) => { const w = n.split(" "); const out = []; for (let i = 0; i + 5 <= w.length; i++) out.push(w.slice(i, i + 5).join(" ")); return out; };
+  const seenSent = new Set();
+  const seenShingle = new Set();
+  for (const s of String(existing || "").split(/(?<=[.!?…])\s+/)) { const n = norm(s); if (!n) continue; seenSent.add(n); shingles(n).forEach((g) => seenShingle.add(g)); }
+  const FILLER = /^(and )?(so on|that was all|the end|time passed|time went by|life went on|nothing changed|it was a (very )?(good|nice|beautiful) day)\b/i;
+  const paras = text.split(/\n{2,}/);
+  let dropped = 0;
+  const keptParas = [];
+  for (const para of paras) {
+    const kept = [];
+    for (const s of para.split(/(?<=[.!?…])\s+/)) {
+      const n = norm(s);
+      if (!n) continue;
+      const sh = shingles(n);
+      const dupShare = sh.length ? sh.filter((g) => seenShingle.has(g)).length / sh.length : 0;
+      const isDup = seenSent.has(n) || (sh.length >= 2 && dupShare >= 0.6);
+      const isFiller = FILLER.test(s.trim());
+      if (isDup || isFiller) { dropped++; continue; }
+      seenSent.add(n); sh.forEach((g) => seenShingle.add(g));
+      kept.push(s);
+    }
+    if (kept.length) keptParas.push(kept.join(" "));
+  }
+  const out = keptParas.join("\n\n").trim();
+  const keptWords = countWords(out);
+  const total = countWords(text);
+  const mostlyJunk = keptWords === 0 || keptWords < total * 0.25;
+  let guidance = "";
+  if (dropped > 0) {
+    guidance = "RULE ENFORCEMENT — your previous addition " + (mostlyJunk ? "was rejected" : "was cut down") + " because " + dropped + " of its sentences repeated what is already written or were empty filler. " +
+      "Do NOT restate, summarize or pad. Every sentence must carry a NEW event, fact, place or character action that moves the chapter forward" +
+      (nextBeat ? ". Next beat to cover: " + nextBeat : "") + ". If you run out of ideas, advance to the next beat instead of repeating anything.";
+  }
+  return { text: mostlyJunk ? "" : out, dropped, keptWords, guidance };
+}
+
 function looksLikeDuplicateContinuation(newText, existingContent) {
   const normalize = (s) =>
     (s || "")
@@ -15337,6 +15439,7 @@ async function generateChapter({ category, level, isFirst, chapterIndex, totalCh
   // (same cost as a whole extra chapter request). It's now folded into this
   // same JSON response as "imagePrompt" — one fewer request per chapter,
   // with no separate system prompt to pay for again.
+  system += WRITING_CONTRACT;
   const imagePromptSpec =
     '"imagePrompt":"a 3-5 sentence illustration brief for ONE specific, fully composed scene from THIS chapter\'s text — name the actual characters/creatures and what they look like, the specific setting and its details, and precisely what is happening (foreground, background, mood/lighting if implied); only things literally in this chapter, nothing invented"';
   const lengthRule = `This chapter MUST be AT LEAST ${info.wordsPerChapter} words long — that is a strict minimum, not a suggestion. Write generously and in full detail (more description, dialogue, and events) rather than stopping early; a chapter that is too short is a failure. It is fine, and expected, to go somewhat over ${info.wordsPerChapter} words.`;
@@ -15526,7 +15629,7 @@ Write in English only. Return ONLY this JSON shape:
   // broken, too short, or incoherent. So this is a generous budget, not a
   // stingy one — better to spend a few extra passes here than to hand back
   // a bad chapter or crash the reader's book.
-  const CHAPTER_ATTEMPTS = 7;
+  const CHAPTER_ATTEMPTS = 4;
   let lastError = null;
   let retryNote = "";
   let repetitionFallback = null; // best chapter that was only rejected for repetition
@@ -15564,13 +15667,13 @@ Write in English only. Return ONLY this JSON shape:
     if (isArticle || isNF) parsed.content = isNF ? normalizeNonfictionFormat(nfDedupeSentences(parsed.content)) : normalizeArticleFormat(parsed.content);
     if (isArticle) {
       const structure = articleStructureProblem(parsed.content);
-      if (structure) {
+      if (structure && RULES_ALLOW_REWRITE) {
         lastError = new Error("מבנה המאמר לא תקין — מנסים שוב.");
         retryNote = "\nPREVIOUS ATTEMPT REJECTED: " + structure;
         continue;
       }
     }
-    if (isArticle && looksLikeStoryNotArticle(parsed.content)) {
+    if (isArticle && RULES_ALLOW_REWRITE && looksLikeStoryNotArticle(parsed.content)) {
       lastError = new Error("המודל כתב סיפור במקום מאמר — מנסים שוב.");
       retryNote = "\nPREVIOUS ATTEMPT REJECTED: it read like a story (characters, dialogue, scenes, 'imagine…' or addressing the reader). Write a factual, professional news-feature ARTICLE only: real subject, real evidence, no characters, no dialogue, no second person.";
       continue;
@@ -15579,12 +15682,18 @@ Write in English only. Return ONLY this JSON shape:
     // Repetition guard, first pass: remove paragraphs that repeat an earlier
     // one, and if what's left is still clearly repetitive, start over now
     // (before spending more calls on continuations) with feedback.
+    parsed.content = repairChapterLocally(parsed.content, { isPoetry, isPlay });
+    if (!isPoetry && !isPlay) {
+      // same rule, same second: sentences repeated inside the draft itself are removed before anything else happens
+      const selfScreen = screenContinuation(parsed.content, "", { isPoetry, isPlay });
+      if (selfScreen.dropped > 0 && selfScreen.keptWords >= countWords(parsed.content) * 0.7) parsed.content = selfScreen.text;
+    }
     if (!isPoetry && !isPlay) {
       const dd = dedupeRepeatedParagraphs(parsed.content);
       parsed.content = dd.text;
       dedupRemoved += dd.removed || 0;
       const early = analyzeRepetition(parsed.content, !!(category && category.isBiography));
-      if (early.severe && attempt < CHAPTER_ATTEMPTS - 1) {
+      if (early.severe && RULES_ALLOW_REWRITE && attempt < CHAPTER_ATTEMPTS - 1) {
         lastError = new Error(`הפרק יצא חוזר על עצמו (${early.reasons.join("; ")}) — כותבים אותו מחדש.`);
         retryNote = repetitionRetryNote(early);
         continue;
@@ -15603,6 +15712,7 @@ Write in English only. Return ONLY this JSON shape:
     // continuation call shouldn't be enough to doom an otherwise-good
     // chapter to a "too short" failure.
     let guard = 0;
+    let segGuidance = "";
     let lastContinuationError = null;
     while (countWords(parsed.content) < minWordsRequired && guard < 7) {
       guard++;
@@ -15611,6 +15721,7 @@ Write in English only. Return ONLY this JSON shape:
         more = await continueChapterContent({
           existingContent: parsed.content,
           scenePlan: parsed.scenePlan,
+          guidance: segGuidance,
           bibleText: bibleToText(bible),
           storySoFar,
           targetWords: info.wordsPerChapter,
@@ -15638,7 +15749,16 @@ Write in English only. Return ONLY this JSON shape:
         continue; // network/quota hiccup mid-continuation — try again rather than giving up immediately
       }
       if (!more || !more.trim() || looksLikeBrokenGeneration(more)) continue;
-      if (looksLikeDuplicateContinuation(more, parsed.content)) continue; // circled back instead of advancing — discard and retry
+      if (looksLikeDuplicateContinuation(more, parsed.content)) {
+        segGuidance = "RULE ENFORCEMENT — your previous addition started by repeating text that is already written. Begin with something NEW: a new event, fact or character action that follows the last sentence above.";
+        continue; // circled back instead of advancing — discard, and tell the next request exactly what to do
+      }
+      {
+        const screened = screenContinuation(more, parsed.content, { isPoetry, isPlay, nextBeat: outlineEntry && outlineEntry.summary });
+        segGuidance = screened.guidance;
+        more = screened.text;
+        if (!more) continue; // nothing but repetition / filler: not appended, the next request is told what to do
+      }
       // Poetry needs a real stanza break before the continuation, not a
       // plain space — a space would glue the new lines onto the end of the
       // poem's last existing line instead of starting a fresh one.
@@ -15684,10 +15804,24 @@ Write in English only. Return ONLY this JSON shape:
       // The finished article (after any continuations) must also be properly
       // divided into sections; the last attempt is accepted as it is.
       const finalStructure = articleStructureProblem(parsed.content);
-      if (finalStructure) {
+      if (finalStructure && RULES_ALLOW_REWRITE) {
         lastError = new Error("מבנה המאמר לא תקין — מנסים שוב.");
         retryNote = "\nPREVIOUS ATTEMPT REJECTED: " + finalStructure;
         continue;
+      }
+    }
+
+    // Rules police (free, local): did the model actually follow the writing contract?
+    {
+      parsed.content = repairChapterLocally(parsed.content, { isPoetry, isPlay });
+      const rulesProblem = chapterRulesProblem(parsed.content, info, { isPoetry, isPlay });
+      if (rulesProblem) {
+        if (RULES_ALLOW_REWRITE && attempt < CHAPTER_ATTEMPTS - 1) {
+          lastError = new Error("הפרק לא עמד בחוקי הכתיבה: " + rulesProblem);
+          retryNote = "\nPREVIOUS ATTEMPT BROKE THE WRITING CONTRACT: " + rulesProblem + ". Write the whole chapter again, fixing exactly this and keeping every other rule.";
+          continue;
+        }
+        try { console.warn("[rules] repaired locally, remaining issue (no rewrite):", rulesProblem); } catch (x) {}
       }
     }
 
@@ -15697,7 +15831,7 @@ Write in English only. Return ONLY this JSON shape:
     // losing the chapter (see the end of this function).
     if (!isPoetry && !isPlay) {
       const fin = analyzeRepetition(parsed.content, !!(category && category.isBiography));
-      if (fin.severe) {
+      if (fin.severe && RULES_ALLOW_REWRITE) {
         if (!repetitionFallback || fin.score < repetitionFallback.score) repetitionFallback = { parsed, score: fin.score };
         lastError = new Error(`הפרק יצא חוזר על עצמו (${fin.reasons.join("; ")}).`);
         retryNote = repetitionRetryNote(fin);
@@ -15722,7 +15856,7 @@ Write in English only. Return ONLY this JSON shape:
     // and — safety net — on EVERY chapter for a while after any review fails.
     {
       const preProblem = chapterIntegrityProblem(parsed.content, { isPoetry, isPlay });
-      if (preProblem) {
+      if (preProblem && RULES_ALLOW_REWRITE) {
         lastError = new Error("הפרק לא עבר את בדיקת התקינות: " + preProblem + ".");
         retryNote = "\nPREVIOUS ATTEMPT REJECTED BY THE INTEGRITY CHECK: " + preProblem + ". Write the whole chapter again, completely fresh, keeping every other rule.";
         continue;
@@ -15742,7 +15876,7 @@ Write in English only. Return ONLY this JSON shape:
     });
     try {
       if (reviewWhy) {
-        const review = await reviewChapterContent({ content: parsed.content, level, info, isPoetry, isArticle, isNF, isBio: !!(category && category.isBiography), onRateLimitWait });
+        const review = await reviewChapterPatiently({ content: parsed.content, level, info, isPoetry, isArticle, isNF, isBio: !!(category && category.isBiography), onRateLimitWait });
         if (!review.ok && !(!!(category && category.isBiography) && bioReviewIsAdvisory(review.reason, attempt, CHAPTER_ATTEMPTS))) {
           if (isNF) retryNote = "\nPREVIOUS ATTEMPT REJECTED BY THE EDITOR: " + (review.reason || "it does not meet the book standard") + ". Fix exactly this and keep every other rule of the non-fiction book.";
           else if (isArticle) retryNote = "\nPREVIOUS ATTEMPT REJECTED BY THE EDITOR: " + (review.reason || "it does not meet the article standard") + ". Fix exactly this and keep every other article rule.";
@@ -15759,7 +15893,7 @@ Write in English only. Return ONLY this JSON shape:
     if (typeof polishChapterText === "function") parsed.content = polishChapterText(parsed.content, { category });
     {
       const integrity = chapterIntegrityProblem(parsed.content, { isPoetry, isPlay });
-      if (integrity) {
+      if (integrity && RULES_ALLOW_REWRITE) {
         lastError = new Error("הפרק לא עבר את בדיקת התקינות הסופית: " + integrity + ".");
         retryNote = "\nPREVIOUS ATTEMPT REJECTED BY THE INTEGRITY CHECK: " + integrity + ". Write the whole chapter again, completely fresh, keeping every other rule.";
         continue;
@@ -15788,7 +15922,7 @@ let EDITOR_REVIEW_STRICT_LEFT = 0;
 // Decides — from free, local signals only — whether this finished chapter
 // gets the (expensive) editor read. Returns the reason, or "" to skip.
 function chapterNeedsEditorReview({ content, chapterIndex, isFirst, attempt, continuations, dedupRemoved, isPoetry, isPlay, isArticle, isNF }) {
-  return "all"; // every chapter of every kind (story, poem, play, article, non-fiction) is read by the editor
+  return ""; // the editor pass is replaced by WRITING_CONTRACT inside the chapter prompt (no second AI request)
   if (EDITOR_REVIEW_STRICT_LEFT > 0) {
     EDITOR_REVIEW_STRICT_LEFT--;
     return "strict";
@@ -15832,6 +15966,79 @@ function chapterNeedsEditorReview({ content, chapterIndex, isFirst, attempt, con
   if (chapterIndex % 3 === 2) return "sample";
   return "";
 }
+// The editor read is a SEPARATE request. If it merely could not be completed (quota wall, provider hiccup, unreadable
+// verdict) the finished chapter must not be thrown away and written again from scratch (that burned the quota even
+// further). Retry the review itself a few times with growing pauses; only a real "ok:false" verdict rejects a chapter.
+// If the editor is still unreachable the chapter - which already passed every local check - is accepted.
+// ONE fixed writing contract, sent with EVERY chapter request (story, poem, play, article, book), so the text is
+// written correctly the first time. It replaces the separate "editor" AI pass: no second request, no waiting, no rewrites.
+const WRITING_CONTRACT =
+  " WRITING CONTRACT — follow every point, in every chapter, without exception: " +
+  "(1) LENGTH: reach the required word count in this single answer; never stop early and never pad. " +
+  "(2) NO REPETITION: no sentence, paragraph, image or idea may be repeated or restated in other words; every paragraph must add a NEW event, fact, character, place or development; never open two paragraphs the same way. " +
+  "(3) FLOW: sentences connect to each other (because, so, then, but, meanwhile) — never a run of short, separate, same-frame sentences. " +
+  "(4) ENDING: finish on a real stopping point of a complete sentence; never cut off mid-sentence or mid-scene. " +
+  "(5) CONSISTENCY: names, places, ages and details never change inside the text or against the story so far; no contradictions. " +
+  "(6) LEVEL: vocabulary and grammar strictly at the stated CEFR level — nothing clearly easier or harder. " +
+  "(7) CLEAN ENGLISH: every word real and correctly spelled, grammar correct, English only — no Hebrew, no placeholders, no notes, no lists, no markup, and never mention these instructions. " +
+  "(8) FACTS: real subjects only state well-established facts; never invent studies, quotes, numbers or dates. " +
+  "Before answering, silently check the draft against points 1-8 and fix it; then output only the requested JSON.";
+
+// The rules police works DURING creation: instead of throwing a chapter away and paying for a second one, rule
+// violations are repaired on the spot, locally and for free (markup removed, non-English sentences dropped,
+// a cut-off last sentence trimmed). A chapter is rewritten only when the call itself failed (error, empty, refusal).
+const RULES_ALLOW_REWRITE = false;
+function repairChapterLocally(content, { isPoetry, isPlay } = {}) {
+  let t = String(content || "");
+  t = t.replace(/```[a-z]*/gi, "").replace(/<\/?[a-z][^>]*>/gi, "").replace(/\\n/g, "\n");
+  if (/[\u0590-\u05FF]/.test(t)) {
+    t = t.split(/\n/).map((line) => (isPoetry || isPlay ? (/[\u0590-\u05FF]/.test(line) ? "" : line) : line.split(/(?<=[.!?…])\s+/).filter((x) => !/[\u0590-\u05FF]/.test(x)).join(" "))).join("\n");
+  }
+  t = t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (t && !/[.!?…"”’)\]*]$/.test(t)) {
+    const cut = Math.max(t.lastIndexOf("."), t.lastIndexOf("!"), t.lastIndexOf("?"), t.lastIndexOf("…"));
+    if (cut > t.length * 0.6) t = t.slice(0, cut + 1).trim(); // only trims a short dangling tail, never half the chapter
+  }
+  return t;
+}
+
+// "Rules police": a FREE, instant, local check that the model really followed the writing contract.
+// No AI request, no waiting. Returns a short English problem description, or "" when the chapter is clean.
+function chapterRulesProblem(content, info, { isPoetry, isPlay } = {}) {
+  const t = String(content || "").trim();
+  if (!t) return "the chapter is empty";
+  if (/[\u0590-\u05FF]/.test(t)) return "it contains Hebrew letters — English only";
+  if (/<\/?[a-z][^>]*>|```|\\n|"\s*:\s*"/i.test(t)) return "it contains markup, code fences or leaked JSON";
+  if (/WRITING CONTRACT|word count|CEFR|as an AI|\[(?:insert|placeholder|todo)/i.test(t)) return "it mentions the instructions or contains a placeholder";
+  if (!/[.!?…"”’)\]*]$/.test(t)) return "it stops in the middle of a sentence — it must end on a complete sentence";
+  if (!isPoetry && !isPlay) {
+    const sentences = t.split(/(?<=[.!?…])\s+/).filter((x) => /\w/.test(x));
+    if (sentences.length >= 8) {
+      const avg = countWords(t) / sentences.length;
+      const pl = Number(info && info.pacingLevel) || 1;
+      const maxAvg = Math.min(9 + Math.round(pl * 1.3), 45);
+      if (avg > maxAvg * 1.15) return "the sentences are too long for this level (average " + Math.round(avg) + " words, the limit is " + maxAvg + ")";
+    }
+  }
+  return "";
+}
+
+async function reviewChapterPatiently(args) {
+  const pauses = [15000, 30000, 60000];
+  for (let i = 0; ; i++) {
+    try {
+      return await reviewChapterContent(args);
+    } catch (e) {
+      if (e instanceof MissingApiKeyError) throw e;
+      if (i >= pauses.length) {
+        try { console.warn("[editor] review unavailable, accepting the chapter that passed all local checks:", e && e.message); } catch (x) {}
+        return { ok: true, skipped: true };
+      }
+      await sleep(pauses[i]);
+    }
+}
+}
+
 async function reviewChapterContent({ content, level, info, isPoetry, isArticle, isNF, isBio, onRateLimitWait }) {
   const system = isNF
     ? "You are a strict editor reviewing a finished chapter of a NON-FICTION BOOK written for a Hebrew-speaking ESL learner. Check ONLY for real, concrete problems: (1) sentences or paragraphs that repeat or rephrase each other, or a run of sentences built on the same frame, (2) padding or loops — stretches where no new fact or explanation appears, (3) awkward, ungrammatical, unfinished or badly ordered sentences, or a chapter that stops abruptly, (4) a claim that is clearly false, invented or impossible (an invented study, quotation, statistic or date), or fiction slipping in (invented characters, dialogue, plot), (5) a footnote that is empty, generic or just repeats the text, a footnote about something the chapter text never mentions, a note with no marker in the text, or a marker without its note, (6) the English clearly far above or below the stated CEFR level, (7) leftover instructions, placeholders or a list instead of real prose, (8) the text reads as a story or a scene (it opens with a person doing something, uses 'imagine', or has invented characters) instead of explanatory non-fiction, or it is choppy: a run of short, separate, one-fact sentences or one tiny paragraph per term instead of connected paragraphs that build an explanation (easy English is fine, but the sentences must still connect). Output ONLY strict JSON: {\"ok\":true} if none of these problems are present, or {\"ok\":false,\"reason\":\"short specific reason\"} if any is. Do not flag style choices."
@@ -15844,7 +16051,7 @@ async function reviewChapterContent({ content, level, info, isPoetry, isArticle,
   let reviewErr = null;
   for (let reviewTry = 0; reviewTry < 3; reviewTry++) {
     try {
-      const raw = await callClaude(system + (isBio ? " This book is a BIOGRAPHY of ONE real person: the real subject, their real family, rivals and associates, real places and dates, and short, attributed quotations that are genuinely documented are EXPECTED and are NOT fiction or invented characters. Report grammar ONLY for a clear, unambiguous error that a teacher would mark wrong; never for American/British variants, minor style or a debatable choice. A repeated mention of the subject's name is natural. BUT reject at EVERY level, with a reason that starts with the word 'choppy': a run of short separate one-fact sentences, many sentences in a row that start with the name or He/She, paragraphs of only one or two sentences, a sub-heading after every few sentences, vague filler such as 'very good' or 'a lot' instead of specific documented detail, or text that reads like a simple profile or a list of facts instead of a connected biography that explains causes, motives and context. Treat as repetition ONLY a sentence or paragraph that restates the same fact or idea already given earlier (same information in other words); different facts that share a similar grammatical frame are fine. Reject only invented scenes, thoughts or dialogue, undocumented or doubtful quotations, wrong or invented dates and events, or a chapter that is not about the subject's real life." : "") + ' ALSO treat each of these as a concrete problem (same JSON answer, ok:false with the reason): misspelled, garbled or nonsense words; ungrammatical English that would teach the learner a wrong form; any Hebrew or non-English words; a name or place that changes spelling or identity inside the text; text that is not the requested kind of writing.', user, 200, onRateLimitWait);
+      const raw = await callClaude(system + (isBio ? " This book is a BIOGRAPHY of ONE real person: the real subject, their real family, rivals and associates, real places and dates, and short, attributed quotations that are genuinely documented are EXPECTED and are NOT fiction or invented characters. Report grammar ONLY for a clear, unambiguous error that a teacher would mark wrong; never for American/British variants, minor style or a debatable choice. A repeated mention of the subject's name is natural. BUT reject at EVERY level, with a reason that starts with the word 'choppy': a run of short separate one-fact sentences, many sentences in a row that start with the name or He/She, paragraphs of only one or two sentences, a sub-heading after every few sentences, vague filler such as 'very good' or 'a lot' instead of specific documented detail, or text that reads like a simple profile or a list of facts instead of a connected biography that explains causes, motives and context. Treat as repetition ONLY a sentence or paragraph that restates the same fact or idea already given earlier (same information in other words); different facts that share a similar grammatical frame are fine. Reject only invented scenes, thoughts or dialogue, undocumented or doubtful quotations, wrong or invented dates and events, or a chapter that is not about the subject's real life." : "") + ' ALSO treat each of these as a concrete problem (same JSON answer, ok:false with the reason): misspelled, garbled or nonsense words; ungrammatical English that would teach the learner a wrong form; any Hebrew or non-English words; a name or place that changes spelling or identity inside the text; text that is not the requested kind of writing.', user, 200, onRateLimitWait, undefined, { fastFail: true });
       const parsed = JSON.parse(cleanJson(raw));
       if (typeof parsed.ok === "boolean") return parsed;
       reviewErr = new Error("unreadable editor verdict");
@@ -16022,6 +16229,7 @@ async function continueChapterContent({
   scenePlan,
   bibleText,
   storySoFar,
+  guidance,
 }) {
   const have = countWords(existingContent);
   // Only the tail is needed for the model to pick up naturally — sending
@@ -16103,7 +16311,7 @@ Continue this SAME article from where it stops — do not repeat, summarize or r
   Continue this SAME chapter from where it stops — do not repeat, summarize or restart anything already written, and do not add a title. Begin with a fresh paragraph. Write about ${askWords} more words covering NEW real facets of the subject (further evidence, mechanisms, examples, consequences). Do NOT add the Key Terms or Notes sections yet unless this continuation completes the chapter.`;
   }
   const tokens = Math.min(6000, Math.round(askWords * 1.8) + 400);
-  const raw = await callClaude(system, user, tokens, onRateLimitWait, onQuotaWait);
+  const raw = await callClaude(system, guidance ? user + "\n\n" + guidance : user, tokens, onRateLimitWait, onQuotaWait);
   const continuation = cleanChapterText(raw.trim());
   return isArticleCont ? stripLeakedArticleInstructions(continuation) : continuation;
 }
@@ -26753,12 +26961,12 @@ function App() {
         // (see its onQuotaWait patience loop) and this just keeps the
         // loading card's time estimate honestly stretched to match, instead
         // of either stalling near 96% or throwing an error screen.
-        onQuotaWait: ({ waitSeconds, providerLabel }) =>
+        onQuotaWait: ({ waitSeconds, providerLabel, problem }) =>
           bumpLoadingEstimate(
             jobId,
             waitSeconds,
             providerLabel
-              ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…`
+              ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…${problem ? "\n" + problem : ""}`
               : `כל ספקי ה-AI עמוסים כרגע — ממשיכים לנסות אוטומטית ברקע…`
           ),
       });
@@ -26833,12 +27041,12 @@ function App() {
         // (see its onQuotaWait patience loop) and this just keeps the
         // loading card's time estimate honestly stretched to match, instead
         // of either stalling near 96% or throwing an error screen.
-        onQuotaWait: ({ waitSeconds, providerLabel }) =>
+        onQuotaWait: ({ waitSeconds, providerLabel, problem }) =>
           bumpLoadingEstimate(
             jobId,
             waitSeconds,
             providerLabel
-              ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…`
+              ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…${problem ? "\n" + problem : ""}`
               : `כל ספקי ה-AI עמוסים כרגע — ממשיכים לנסות אוטומטית ברקע…`
           ),
       });
@@ -26982,12 +27190,12 @@ function App() {
             reuseSource,
             level,
             (seconds) => setLoadingNote(jobId, `השירות עמוס כרגע — ממתינים ${seconds} שניות ומנסים שוב אוטומטית…`),
-            ({ waitSeconds, providerLabel }) =>
+            ({ waitSeconds, providerLabel, problem }) =>
               bumpLoadingEstimate(
                 jobId,
                 waitSeconds,
                 providerLabel
-                  ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…`
+                  ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…${problem ? "\n" + problem : ""}`
                   : `כל ספקי ה-AI עמוסים כרגע — ממשיכים לנסות אוטומטית ברקע…`
               )
           )
@@ -27002,12 +27210,12 @@ function App() {
             // (see its onQuotaWait patience loop) and this just keeps the
             // loading card's time estimate honestly stretched to match, instead
             // of either stalling near 96% or throwing an error screen.
-            onQuotaWait: ({ waitSeconds, providerLabel }) =>
+            onQuotaWait: ({ waitSeconds, providerLabel, problem }) =>
               bumpLoadingEstimate(
                 jobId,
                 waitSeconds,
                 providerLabel
-                  ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…`
+                  ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…${problem ? "\n" + problem : ""}`
                   : `כל ספקי ה-AI עמוסים כרגע — ממשיכים לנסות אוטומטית ברקע…`
               ),
           });
@@ -27116,12 +27324,12 @@ function App() {
         // (see its onQuotaWait patience loop) and this just keeps the
         // loading card's time estimate honestly stretched to match, instead
         // of either stalling near 96% or throwing an error screen.
-        onQuotaWait: ({ waitSeconds, providerLabel }) =>
+        onQuotaWait: ({ waitSeconds, providerLabel, problem }) =>
           bumpLoadingEstimate(
             jobId,
             waitSeconds,
             providerLabel
-              ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…`
+              ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…${problem ? "\n" + problem : ""}`
               : `כל ספקי ה-AI עמוסים כרגע — ממשיכים לנסות אוטומטית ברקע…`
           ),
       });
@@ -28040,12 +28248,12 @@ function App() {
         // (see its onQuotaWait patience loop) and this just keeps the
         // loading card's time estimate honestly stretched to match, instead
         // of either stalling near 96% or throwing an error screen.
-        onQuotaWait: ({ waitSeconds, providerLabel }) =>
+        onQuotaWait: ({ waitSeconds, providerLabel, problem }) =>
           bumpLoadingEstimate(
             jobId,
             waitSeconds,
             providerLabel
-              ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…`
+              ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…${problem ? "\n" + problem : ""}`
               : `כל ספקי ה-AI עמוסים כרגע — ממשיכים לנסות אוטומטית ברקע…`
           ),
       });
