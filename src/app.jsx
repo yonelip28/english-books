@@ -1218,7 +1218,6 @@ function trackServerJob(ctx, opts) {
   // (Only if the request is recent; for something days old just say so.)
   const giveUp = async (reason, unfinished = null) => {
     finish();
-    removeLoadingJob(jobId);
     // Stop the server's copy too. Otherwise it keeps writing the same piece in parallel (burning the
     // same API keys, which makes the providers look "busy") and later delivers a duplicate.
     // Harmless when the job already ended (the server just answers ok:false).
@@ -1233,6 +1232,7 @@ function trackServerJob(ctx, opts) {
         handed = (j && j.unfinished) || handed;
       } finally { clearTimeout(to); }
     } catch (e) { /* unreachable, or an older server: start from the beginning */ }
+    removeLoadingJob(jobId); // only now: while waiting, the card stays so the reader does not ask a second time
     if (!handed) putBackSavedWork(serverJobId); // the job was lost: keep what it had been given
     try {
       const own = kind === "chapter" && ctx.latestStateRef && ctx.latestStateRef.current && ctx.latestStateRef.current.stories[storyId];

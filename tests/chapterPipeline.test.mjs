@@ -99,3 +99,17 @@ test("unfinished work is kept, bounded, and handed out once", () => {
   assert.ok(s.take("c"));
   assert.equal(s.take("c"), null);
 });
+
+test("a missing comma after the text does not glue the next field into the chapter", () => {
+  const raw = '{"title":"T","content":"Tom walked to the old bridge."\n"recap":"Tom saw a boat."}';
+  assert.equal(CP.extractJsonStringField(raw, "content"), "Tom walked to the old bridge.");
+});
+
+test("an empty correction never deletes a paragraph", () => {
+  const text = "One two three.\n\nFour five six.\n\nSeven eight nine.";
+  for (const fix of [{ p: 2 }, { p: 2, text: "" }, { p: 2, text: "[P2] " }]) {
+    const r = CP.applyFixes(text, [fix], { minWords: 0 });
+    assert.equal(r.text, text);
+    assert.deepEqual(r.applied, []);
+  }
+});

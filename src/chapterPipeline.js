@@ -56,7 +56,7 @@ function readJsonString(text, start) {
       i += 2;
       continue;
     }
-    if (ch === '"' && /^\s*(?:,\s*(?:"[A-Za-z_]\w*"\s*:|\{)|[}\]]|$)/.test(text.slice(i + 1, i + 120))) {
+    if (ch === '"' && /^\s*(?:,\s*(?:"[A-Za-z_]\w*"\s*:|\{)|[}\]]|$)|^[ \t\r]*\n\s*"[A-Za-z_]\w*"\s*:/.test(text.slice(i + 1, i + 120))) {
       return { value: out, end: i + 1, closed: true };
     }
     out += ch;
@@ -141,8 +141,8 @@ export function applyFixes(text, fixes, { minWords = 0, accept = () => true } = 
     const i = Number(f && f.p) - 1;
     if (!Number.isInteger(i) || i < 0 || i >= blocks.length || applied.includes(i + 1)) continue;
     const next = String(f.text == null ? "" : f.text).replace(/^\s*\[P\d+\]\s*/, "").trim();
-    if (next === blocks[i]) continue;
-    if (next && !accept(next)) continue;
+    if (!next || next === blocks[i]) continue; // an empty correction never deletes a paragraph
+    if (!accept(next)) continue;
     const diff = wordCount(next) - wordCount(blocks[i]);
     if (diff < 0 && total + diff < minWords) continue;
     total += diff;
