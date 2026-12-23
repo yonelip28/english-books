@@ -33,6 +33,8 @@ import { NETLIFY_SITE_ORIGIN, ADMOB_SETTINGS } from "./appConfig.js"; // the few
 import * as FAV from "./favorites.js";
 import { normalizeCapsWord, fixCapsSavedWords } from "./textCase.js";
 import { createPdfExtractors } from "./pdfExtract.js";
+// Token-saving chapter writing (corrects damaged paragraphs instead of rewriting whole chapters): pure module, tests/chapterPipeline.test.mjs.
+import * as CP from "./chapterPipeline.js";
 // Pixel-exact reading position (anchor word / comic page + its exact distance from the top of the screen): pure DOM module, tests/readingSpot.browser.mjs.
 import { captureTextSpot, captureComicSpot, spotToStored, hasExactSpot, alignToTop, alignComic, holdSpot, smoothAlignToTop, currentScrollY } from "./readingSpot.js";
 // E-book import (EPUB / MOBI / AZW / AZW3 / KFX / TXT): pure module, no DOM.
@@ -414,6 +416,33 @@ function applyBgProviderState(state) {
   } catch (e) { /* ignore */ }
 }
 
+// Paid-for work of an earlier try of this very piece (a book plan, a chapter draft), sent along so the server carries on
+// from it. Taken out of the app's memory only once the server says it accepts it (an older server does not).
+function savedWorkFor(config) {
+  let planKey = null;
+  let title = null;
+  let level = config.level;
+  let chapterIndex = 0;
+  if (config.kind === "chapter") ({ level, chapterIndex, storyTitle: title } = config.params);
+  else if (config.kind === "book") planKey = `${(config.category && config.category.id) || config.category}|${level}`;
+  else if (config.kind === "search") planKey = `search|${config.query}|${level}`;
+  else return null;
+  const plan = (planKey && BOOK_PLANS.map.get(planKey)) || null;
+  if (plan) title = plan.storyTitle;
+  const key = title ? CP.draftKey({ level, chapterIndex, storyTitle: title }) : null;
+  const kept = key ? CHAPTER_DRAFTS.map.get(key) : null;
+  const draft = (kept && kept.draft) || null;
+  return plan || draft ? { plan, draft, planKey, key } : null;
+}
+const HANDED_TO_SERVER = new Map(); // server job id -> what it was given, in case the job gets lost
+function putBackSavedWork(serverJobId) {
+  const w = HANDED_TO_SERVER.get(serverJobId);
+  HANDED_TO_SERVER.delete(serverJobId);
+  if (!w) return;
+  if (w.plan) BOOK_PLANS.put(w.planKey, w.plan);
+  if (w.draft) CHAPTER_DRAFTS.put(w.key, { draft: w.draft });
+}
+
 // Starts ANY background job on the server:
 //   { kind: "book", category, level, avoidTopics, forcedQuery }
 //   { kind: "search", query, level, isPublic, reuse }
@@ -430,6 +459,7 @@ async function startBackgroundJob(config) {
 
   // No login needed: the server files the finished piece under this device's
   // anonymous id, and the app collects it from there.
+  const saved = savedWorkFor(config);
   const reqInit = {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -437,7 +467,7 @@ async function startBackgroundJob(config) {
       userId: getBgDeviceId(),
       providers,
       ...(needsAi ? { providerState: collectBgProviderState() } : {}),
-      bookConfig: config,
+      bookConfig: saved ? { ...config, resume: { plan: saved.plan, draft: saved.draft } } : config,
     }),
   };
   // A free-plan server that has been idle is asleep: the first request fails or answers 502/503/504 while it
@@ -476,7 +506,13 @@ async function startBackgroundJob(config) {
     const detail = await res.json().catch(() => ({}));
     throw new Error(detail.error || `שגיאת שרת (${res.status}).`);
   }
-  return res.json(); // { jobId }
+  const started = await res.json(); // { jobId, acceptsResume }
+  if (saved && started.acceptsResume) {
+    if (saved.plan) BOOK_PLANS.drop(saved.planKey); // used now: the next new book must not get the same plan
+    if (saved.draft) CHAPTER_DRAFTS.drop(saved.key);
+    HANDED_TO_SERVER.set(started.jobId, saved);
+  }
+  return started;
 }
 
 async function startBackgroundBookGeneration({ category, level, avoidTopics, forcedQuery, estimateSeconds }) {
@@ -1180,15 +1216,28 @@ function trackServerJob(ctx, opts) {
   // The server job is lost or failed, so it left nothing behind: do the very same
   // action in the app instead, exactly like before — the reader is never stranded.
   // (Only if the request is recent; for something days old just say so.)
-  const giveUp = async (reason) => {
+  const giveUp = async (reason, unfinished = null) => {
     finish();
     removeLoadingJob(jobId);
     // Stop the server's copy too. Otherwise it keeps writing the same piece in parallel (burning the
     // same API keys, which makes the providers look "busy") and later delivers a duplicate.
     // Harmless when the job already ended (the server just answers ok:false).
+    // Its answer carries what the server already wrote, so the app goes on from there instead of paying for it twice.
+    let handed = unfinished;
     try {
-      fetch(`${BACKGROUND_JOBS_BACKEND_URL}/api/jobs/${serverJobId}/cancel`, { method: "POST", keepalive: true }).catch(() => {});
-    } catch (e) { /* ignore */ }
+      const ctl = new AbortController();
+      const to = setTimeout(() => ctl.abort(), 6000);
+      try {
+        const r = await fetch(`${BACKGROUND_JOBS_BACKEND_URL}/api/jobs/${serverJobId}/cancel`, { method: "POST", keepalive: true, signal: ctl.signal });
+        const j = await r.json();
+        handed = (j && j.unfinished) || handed;
+      } finally { clearTimeout(to); }
+    } catch (e) { /* unreachable, or an older server: start from the beginning */ }
+    if (!handed) putBackSavedWork(serverJobId); // the job was lost: keep what it had been given
+    try {
+      const own = kind === "chapter" && ctx.latestStateRef && ctx.latestStateRef.current && ctx.latestStateRef.current.stories[storyId];
+      keepUnfinishedServerWork({ kind, catId, level, query, chapterIndex, storyTitle: own ? own.storyTitle : null }, handed);
+    } catch (e) { /* best-effort */ }
     recordBgFailure(reason);
     console.warn("Background job problem:", reason);
     if (kind === "pdfImport") {
@@ -1292,7 +1341,8 @@ function trackServerJob(ctx, opts) {
         succeed(out);
         return;
       }
-      await giveUp("היצירה בשרת נכשלה: " + (job.error || ""));
+      HANDED_TO_SERVER.delete(serverJobId); // the server ran it: job.unfinished is what is still worth keeping
+      await giveUp("היצירה בשרת נכשלה: " + (job.error || ""), job.unfinished);
     } catch (e) {
       await giveUp("שגיאה בעיבוד תשובת השרת: " + ((e && e.message) || e));
     }
@@ -2161,7 +2211,7 @@ async function callAnthropicOnce(model, apiKey, system, user, tokens) {
       system: system && typeof system === "object" ? [{ type: "text", text: system.text, ...(system.cache ? { cache_control: { type: "ephemeral" } } : {}) }] : system,
       messages: [{ role: "user", content: user }],
     }),
-  });
+  }, CP.requestTimeoutMs(tokens));
   captureRateLimitFromHeaders("anthropic", response.headers);
   if (!response.ok) throw await httpError(response);
   const data = await response.json();
@@ -2220,7 +2270,7 @@ async function callGoogleOnce(model, apiKey, system, user, maxOutputTokens, incl
         contents: [{ role: "user", parts: [{ text: user }] }],
         generationConfig,
       }),
-    });
+    }, CP.requestTimeoutMs(maxOutputTokens));
   } catch (e) {
     throw e;
   }
@@ -2411,7 +2461,7 @@ async function callOpenAiCompatibleOnce(baseUrl, apiKey, model, system, user, to
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
     body: JSON.stringify(body),
-  });
+  }, CP.requestTimeoutMs(requestedTokens));
   captureRateLimitFromHeaders(getProvider(), response.headers);
   if (!response.ok) throw await httpError(response);
   const data = await response.json();
@@ -3286,6 +3336,7 @@ async function callClaude(system, user, maxTokens = 1000, onRateLimitWait, onQuo
     const tryOrder = scored.map((x) => x.id);
 
     let lastError = null;
+      let waitable = null; // a failure of this pass that time alone fixes (quota, overload)
     for (const providerId of tryOrder) {
       try {
         HEAVY_IN_FLIGHT[providerId] = (HEAVY_IN_FLIGHT[providerId] || 0) + 1;
@@ -3310,6 +3361,7 @@ async function callClaude(system, user, maxTokens = 1000, onRateLimitWait, onQuo
         return text;
       } catch (e) {
         lastError = e;
+          if (isQuotaOrRateLimitError(e) || (!waitable && isTransientOverloadError(e))) waitable = e;
         markProviderCooldown(providerId, classifyProviderFailure(e), e);
       }
     }
@@ -3322,7 +3374,8 @@ async function callClaude(system, user, maxTokens = 1000, onRateLimitWait, onQuo
     // resolve itself no matter how long we wait, so that still surfaces
     // immediately rather than spinning forever with no way for the reader
     // to fix it.
-    const overloadOnly = !isQuotaOrRateLimitError(lastError) && isTransientOverloadError(lastError);
+    if (waitable) lastError = waitable;
+      const overloadOnly = !isQuotaOrRateLimitError(lastError) && isTransientOverloadError(lastError);
     const quotaLike = isQuotaOrRateLimitError(lastError) || overloadOnly;
     // A merely busy provider gets 30 minutes of patience, a real quota wait 6 hours.
     const patienceMs = overloadOnly ? 30 * 60 * 1000 : QUOTA_PATIENCE_DEADLINE_MS;
@@ -15041,6 +15094,7 @@ Return ONLY this JSON shape:
   // number of times before giving up.
   const OUTLINE_ATTEMPTS = 6;
   let lastError = null;
+    let kept = null; // a good plan whose missing chapter titles could not be fetched yet: only those are asked for again
   for (let attempt = 0; attempt < OUTLINE_ATTEMPTS; attempt++) {
     // See qualityRetryDelayMs — same short growing pause as generateChapter,
     // before every retry past the first.
@@ -15048,12 +15102,21 @@ Return ONLY this JSON shape:
     let parsed;
     let raw = "";
     try {
-      raw = await callClaude(system, user, maxTokens, onRateLimitWait, onQuotaWait);
-      parsed = parseChapterJson(raw);
+      if (kept) {
+          ({ raw, parsed } = kept);
+        } else {
+          raw = await callClaude(system, user, maxTokens, onRateLimitWait, onQuotaWait);
+          parsed = parseChapterJson(raw);
+        }
     } catch (e) {
       lastError = e;
-      if (e instanceof MissingApiKeyError) throw e;
-      continue;
+      if (e instanceof MissingApiKeyError || (e && e.permanent)) throw e;
+      parsed = CP.salvagePlan(raw, { needsBible: !!castArcSpec }); // damaged JSON: use what was already paid for
+      if (!parsed) continue;
+    }
+    if (!parsed.chapterTitle) {
+      const first = (Array.isArray(parsed.outline) && parsed.outline[0]) || salvageOutlineEntries(raw)[0];
+      parsed.chapterTitle = (first && first.title) || parsed.storyTitle;
     }
     if (looksLikeBrokenTitle(parsed.storyTitle) || looksLikeBrokenTitle(parsed.chapterTitle)) {
       lastError = new Error("המודל החזיר תוכנית ספר לא תקינה (סירוב או placeholder) במקום כותרות אמיתיות.");
@@ -15087,12 +15150,14 @@ Return ONLY this JSON shape:
       }
     } catch (e) {
       lastError = e;
-      if (e instanceof MissingApiKeyError) throw e;
+        kept = { raw, parsed: { ...parsed, outline: entries } };
+      if (e instanceof MissingApiKeyError || (e && e.permanent)) throw e;
       continue;
     }
     entries = cleanGeneratedOutlineEntries(entries); // also covers entries the completion call added
     if (entries.length < totalChapters) {
       lastError = new Error(`תוכנית הפרקים יצאה חלקית (${entries.length} מתוך ${totalChapters}) — מנסים שוב.`);
+        kept = { raw, parsed: { ...parsed, outline: entries } };
       continue;
     }
     const outline = sanitizeOutline(entries, totalChapters, entries[0].title || parsed.chapterTitle);
@@ -15429,9 +15494,26 @@ async function generateChapterBg(params) {
       // the server tried and failed for this chapter: write it in the app
     }
   }
-  return generateChapter(params);
+  const key = CP.draftKey(params);
+  const res = await generateChapter({ ...params, checkpoint: CHAPTER_DRAFTS.open(key) }); // a failure keeps the draft for the next try
+  CHAPTER_DRAFTS.drop(key);
+  return res;
 }
-async function generateChapter({ category, level, isFirst, chapterIndex, totalChapters, storyTitle, subtopic, previousExcerpt, avoidTopics, forcedQuery, outlineEntry, fullOutline, bible, storySoFar, onRateLimitWait, onQuotaWait }) {
+// Paid-for work of pieces that did not get finished (in memory): a chapter draft by level + chapter + book title, a book
+// plan by what was asked for. The next try carries on from it. Filled here and by unfinished server jobs (trackServerJob).
+const CHAPTER_DRAFTS = new CP.WorkStore(6);
+const BOOK_PLANS = new CP.WorkStore(4);
+function keepBookPlan(key, plan) {
+  if (plan && plan.storyTitle && !plan.reused) BOOK_PLANS.put(key, { ...plan, reused: true }); // once: a plan that failed twice is not tried again
+}
+function keepUnfinishedServerWork({ kind, catId, level, query, storyTitle, chapterIndex }, unfinished) {
+  if (!unfinished) return;
+  const { plan, draft } = unfinished;
+  if (kind !== "chapter") keepBookPlan(kind === "search" ? `search|${query}|${level}` : `${catId}|${level}`, plan);
+  const title = kind === "chapter" ? storyTitle : plan && plan.storyTitle;
+  if (draft && typeof draft.content === "string" && title) CHAPTER_DRAFTS.put(CP.draftKey({ level, chapterIndex: chapterIndex || 0, storyTitle: title }), { draft });
+}
+async function generateChapter({ category, level, isFirst, chapterIndex, totalChapters, storyTitle, subtopic, previousExcerpt, avoidTopics, forcedQuery, outlineEntry, fullOutline, bible, storySoFar, onRateLimitWait, onQuotaWait, checkpoint }) {
   const info = getLevelInfo(level);
   let system =
     "You write graded English reading material for Hebrew-speaking ESL learners. Inside the JSON \"content\" string use PLAIN TEXT ONLY: separate paragraphs with a blank line (two newline characters) and NEVER output HTML or markup tags such as <p>, </p>, <br>, <em> or <strong>. You strictly follow the requested difficulty level and word count. You NEVER copy sentences or passages from any existing published work — every retelling is written entirely in your own original words, only inspired by the named work's plot, characters or theme. When asked to name a real author/book, you ONLY ever name a real, verifiable, existing author and work — never invent one. Output ONLY valid JSON, no markdown fences, no commentary before or after.";
@@ -15616,39 +15698,56 @@ Write in English only. Return ONLY this JSON shape:
   const maxTokens = Math.min(7000, Math.round(firstPassWords * 1.8) + 600);
   const minWordsRequired = Math.round(info.wordsPerChapter * 0.9);
 
-  // Quality comes before efficiency: a "successful" API call can still
-  // return a refusal, a meta-placeholder ("[text would go here]"), or a
-  // chapter that never reaches minWordsRequired even after top-up attempts.
-  // None of that is ever returned to the caller to be saved as a chapter —
-  // this retries the WHOLE chapter from scratch (fresh sampling, not
-  // patching broken text) a couple of times, and only gives up with a clear
-  // error if every attempt still fails quality — better an honest "couldn't
-  // write this chapter, try again" than a book with broken English in it.
-  // Quality over speed, deliberately: the reader would much rather wait
-  // longer for a real, working chapter than get something fast that's
-  // broken, too short, or incoherent. So this is a generous budget, not a
-  // stingy one — better to spend a few extra passes here than to hand back
-  // a bad chapter or crash the reader's book.
+  // One writing request per chapter. Free local checks follow it; a second request is made only to correct the paragraphs
+  // of a chapter that has a concrete flaw (and for factual writing, where only a second reading catches a wrong fact).
+  // A whole rewrite is kept for text that is unusable or of the wrong kind. Paid-for text is never thrown away because a
+  // provider became unreachable: the draft stays in checkpoint.draft and the next try carries on from it.
   const CHAPTER_ATTEMPTS = 4;
+  const work = checkpoint || {};
+  const isBio = !!(category && category.isBiography);
+  const factual = !!(isArticle || isNF);
   let lastError = null;
   let retryNote = "";
+  let storyRewritten = false; // an article that came out as a story is written again once
+  let editorRewritten = false; // factual text the editor found wrong as a whole: written again once
   let repetitionFallback = null; // best chapter that was only rejected for repetition
+  // The free checks. "" = sound, else what is concretely wrong.
+  const flawOf = (text, soft) => {
+    if (isNF) {
+      const p = nfQualityProblem(text, isBio, soft);
+      if (p) return p;
+    }
+    if (isArticle) {
+      const p = articleStructureProblem(text);
+      if (p) return p;
+    }
+    if (!isPoetry && !isPlay) {
+      const rep = analyzeRepetition(text, isBio);
+      if (rep.severe) return `the text repeats itself: ${rep.reasons.join("; ")}`;
+    }
+    return chapterIntegrityProblem(text, { isPoetry, isPlay });
+  };
   for (let attempt = 0; attempt < CHAPTER_ATTEMPTS; attempt++) {
     // See qualityRetryDelayMs — a short, growing pause before every retry
     // past the first, regardless of which check below is what triggered it.
     if (attempt > 0) await sleep(qualityRetryDelayMs(attempt));
     let parsed;
-    let dedupRemoved = 0; // paragraphs the code had to cut as repeats — a sign worth a human-style second look
+    let dedupRemoved = 0; // paragraphs the code had to cut as repeats
     try {
-      const raw = await callClaude(system, user + retryNote + (typeof bgChapterRules === "function" ? bgChapterRules(user) : ""), maxTokens, onRateLimitWait, onQuotaWait);
-      parsed = parseChapterJson(raw);
+      if (work.draft) {
+        parsed = { ...work.draft }; // already paid for
+      } else {
+        const raw = await callClaude(system, user + retryNote + (typeof bgChapterRules === "function" ? bgChapterRules(user) : ""), maxTokens, onRateLimitWait, onQuotaWait);
+        parsed = parseChapterJson(raw);
+      }
     } catch (e) {
       lastError = e;
-      if (e instanceof MissingApiKeyError) throw e; // retrying without a key configured can never succeed
+      if (e instanceof MissingApiKeyError || (e && e.permanent)) throw e; // trying again cannot help
       continue;
     }
 
     if (looksLikeBrokenGeneration(parsed.content)) {
+      work.draft = null;
       lastError = new Error("המודל החזיר טקסט לא תקין (הודעת סירוב או placeholder) במקום תוכן פרק אמיתי.");
       continue;
     }
@@ -15673,7 +15772,9 @@ Write in English only. Return ONLY this JSON shape:
         continue;
       }
     }
-    if (isArticle && RULES_ALLOW_REWRITE && looksLikeStoryNotArticle(parsed.content)) {
+    if (isArticle && !storyRewritten && looksLikeStoryNotArticle(parsed.content)) {
+      storyRewritten = true;
+      work.draft = null;
       lastError = new Error("המודל כתב סיפור במקום מאמר — מנסים שוב.");
       retryNote = "\nPREVIOUS ATTEMPT REJECTED: it read like a story (characters, dialogue, scenes, 'imagine…' or addressing the reader). Write a factual, professional news-feature ARTICLE only: real subject, real evidence, no characters, no dialogue, no second person.";
       continue;
@@ -15711,10 +15812,20 @@ Write in English only. Return ONLY this JSON shape:
     // one of this loop's attempts and tries again, since a single weak
     // continuation call shouldn't be enough to doom an otherwise-good
     // chapter to a "too short" failure.
+    work.draft = { ...parsed };
+    // The closing sections of a non-fiction chapter (Key Terms, Notes) step aside, so new text joins the body, not the notes.
+    let closing = "";
+    if (isNF && countWords(parsed.content) < minWordsRequired) {
+      const end = nfFnBodyEnd(parsed.content);
+      closing = parsed.content.slice(end);
+      parsed.content = parsed.content.slice(0, end).trimEnd();
+    }
+    const closingWords = countWords(closing);
     let guard = 0;
     let segGuidance = "";
     let lastContinuationError = null;
-    while (countWords(parsed.content) < minWordsRequired && guard < 7) {
+    let failuresInRow = 0; // a provider that keeps failing is not asked seven times over
+    while (countWords(parsed.content) + closingWords < minWordsRequired && guard < 7) {
       guard++;
       let more;
       try {
@@ -15746,8 +15857,10 @@ Write in English only. Return ONLY this JSON shape:
         // that message is only honest when content genuinely fell short
         // on its own merits, not when the model was never even reached.
         lastContinuationError = e;
+        if (++failuresInRow >= 3) break; // the draft is kept and lengthened on the next try
         continue; // network/quota hiccup mid-continuation — try again rather than giving up immediately
       }
+      failuresInRow = 0;
       if (!more || !more.trim() || looksLikeBrokenGeneration(more)) continue;
       if (looksLikeDuplicateContinuation(more, parsed.content)) {
         segGuidance = "RULE ENFORCEMENT — your previous addition started by repeating text that is already written. Begin with something NEW: a new event, fact or character action that follows the last sentence above.";
@@ -15758,6 +15871,10 @@ Write in English only. Return ONLY this JSON shape:
         segGuidance = screened.guidance;
         more = screened.text;
         if (!more) continue; // nothing but repetition / filler: not appended, the next request is told what to do
+      }
+      if (closing) {
+        more = `\n\n${more}`.slice(0, nfFnBodyEnd(`\n\n${more}`)).trim(); // its own notes would land in the middle
+        if (!more) continue;
       }
       // Poetry needs a real stanza break before the continuation, not a
       // plain space — a space would glue the new lines onto the end of the
@@ -15773,7 +15890,49 @@ Write in English only. Return ONLY this JSON shape:
       }
     }
 
+    if (closing) parsed.content = `${parsed.content.trimEnd()}${closing}`;
+    work.draft = parsed;
     if (isArticle || isNF) parsed.content = isNF ? normalizeNonfictionFormat(nfDedupeSentences(parsed.content)) : normalizeArticleFormat(parsed.content);
+    // Too short after every completion attempt. If the provider was out of reach the draft waits for the next try;
+    // a draft that cannot be lengthened twice is given up.
+    if (countWords(parsed.content) < minWordsRequired) {
+      lastError =
+        lastContinuationError && isQuotaOrRateLimitError(lastContinuationError)
+          ? new Error(describeGenerationError(lastContinuationError, "לא ניתן היה להשלים את הפרק"))
+          : new Error(`הפרק יצא קצר או פגום מדי (${countWords(parsed.content)} מילים, נדרשות לפחות ${minWordsRequired}) גם אחרי ניסיונות השלמה.`);
+      if (!lastContinuationError) parsed.shortRounds = (parsed.shortRounds || 0) + 1;
+      if (parsed.shortRounds >= 2) work.draft = null;
+      continue;
+    }
+
+    // Footnote trouble is repaired for free when that is enough.
+    if (isNF && /footnote|notes?\b|marker/i.test(flawOf(parsed.content, attempt >= 2))) {
+      const repaired = nfRepairNotes(parsed.content);
+      if (!flawOf(repaired, attempt >= 2)) parsed.content = repaired;
+    }
+
+    // ONE targeted correction: only the faulty paragraphs are rewritten. Skipped for a clean story, poem or play.
+    const flaw = flawOf(parsed.content, attempt >= 2);
+    if ((flaw || factual) && !parsed.checked) {
+      const fix = await fixChapterParagraphs({
+        content: parsed.content, flaw, level, info, isPoetry, isArticle, isNF, isBio,
+        sentenceStyle: sentenceStyleLine, minWords: minWordsRequired, onRateLimitWait,
+      });
+      if (fix) {
+        parsed.checked = true; // this draft is never checked (paid for) twice
+        if (fix.rewrite && factual && !editorRewritten) {
+          editorRewritten = true;
+          work.draft = null;
+          lastError = new Error(`הפרק לא עבר את בדיקת הדיוק: ${fix.reason || "התוכן לא עומד ברמה הנדרשת"}.`);
+          retryNote = "\nPREVIOUS ATTEMPT REJECTED BY THE EDITOR: " + (fix.reason || "it does not meet the required standard") + ". Write the whole chapter again, completely fresh, without this fault and keeping every other rule.";
+          continue;
+        }
+        const fixed = isNF ? normalizeNonfictionFormat(nfDedupeSentences(fix.content)) : isArticle ? normalizeArticleFormat(fix.content) : fix.content;
+        // A correction is never allowed to damage a chapter.
+        if (countWords(fixed) >= minWordsRequired && (flaw || !flawOf(fixed, attempt >= 2))) parsed.content = fixed;
+      }
+    }
+
     if (isNF) {
       const _bioNF = !!(category && category.isBiography);
       if (attempt >= 2) parsed.content = nfRepairNotes(parsed.content); // never fail a chapter over footnotes after the first tries
@@ -15781,22 +15940,14 @@ Write in English only. Return ONLY this JSON shape:
       if (nfProblem && !(_bioNF && attempt >= CHAPTER_ATTEMPTS - 2)) {
         lastError = new Error("ספר העיון יצא חוזר על עצמו או לא מסודר — כותבים אותו מחדש.");
         try { lastError.message += " [" + nfProblem + "]"; } catch (e) {}
+        work.draft = null;
         retryNote = "\nPREVIOUS ATTEMPT REJECTED BY THE QUALITY CHECK: " + nfProblem + ". Write the whole chapter again, completely fresh, keeping every other rule.";
         continue;
       }
     }
-    if (countWords(parsed.content) < minWordsRequired || looksLikeBrokenGeneration(parsed.content)) {
-      // If every completion attempt failed for the same underlying reason
-      // (most commonly: every configured provider is currently out of
-      // quota), say so plainly instead of reporting only the symptom
-      // ("too short") — the reader needs to know to wait a few minutes,
-      // not that something is wrong with the story itself.
-      lastError =
-        lastContinuationError && isQuotaOrRateLimitError(lastContinuationError)
-          ? new Error(describeGenerationError(lastContinuationError, "לא ניתן היה להשלים את הפרק"))
-          : new Error(
-              `הפרק יצא קצר או פגום מדי (${countWords(parsed.content)} מילים, נדרשות לפחות ${minWordsRequired}) גם אחרי ניסיונות השלמה.`
-            );
+    if (looksLikeBrokenGeneration(parsed.content)) {
+      work.draft = null;
+      lastError = new Error("המודל החזיר טקסט לא תקין (הודעת סירוב או placeholder) במקום תוכן פרק אמיתי.");
       continue;
     }
 
@@ -15839,21 +15990,6 @@ Write in English only. Return ONLY this JSON shape:
       }
     }
 
-    // Final editorial pass: a chapter can pass every check above (real JSON,
-    // long enough, not an obvious refusal) and still be broken in ways those
-    // cheap heuristics can't catch — a paragraph that repeats itself, a
-    // sudden jump in level/vocabulary, a scene that contradicts itself, a
-    // continuation that trails off mid-thought. This is deliberately an
-    // extra, separate read of the finished chapter (its own pass, on top of
-    // the writing pass) rather than trying to catch everything in one shot —
-    // slower, but a chapter that fails this is retried from scratch rather
-    // than ever being shown to the reader.
-    // The editor read is a full extra request carrying the whole chapter, so
-    // it is spent where it matters (see chapterNeedsEditorReview): whenever the
-    // free in-browser checks saw ANY warning sign, on every chapter that was
-    // stitched together or regenerated, on poetry/plays (no repetition checks
-    // exist for them), on the first chapter, on a regular sample of the rest,
-    // and — safety net — on EVERY chapter for a while after any review fails.
     {
       const preProblem = chapterIntegrityProblem(parsed.content, { isPoetry, isPlay });
       if (preProblem && RULES_ALLOW_REWRITE) {
@@ -15862,35 +15998,10 @@ Write in English only. Return ONLY this JSON shape:
         continue;
       }
     }
-    const reviewWhy = chapterNeedsEditorReview({
-      content: parsed.content,
-      chapterIndex,
-      isFirst,
-      attempt,
-      continuations: guard,
-      dedupRemoved,
-      isPoetry,
-      isPlay,
-      isArticle,
-      isNF,
-    });
-    try {
-      if (reviewWhy) {
-        const review = await reviewChapterPatiently({ content: parsed.content, level, info, isPoetry, isArticle, isNF, isBio: !!(category && category.isBiography), onRateLimitWait });
-        if (!review.ok && !(!!(category && category.isBiography) && bioReviewIsAdvisory(review.reason, attempt, CHAPTER_ATTEMPTS))) {
-          if (isNF) retryNote = "\nPREVIOUS ATTEMPT REJECTED BY THE EDITOR: " + (review.reason || "it does not meet the book standard") + ". Fix exactly this and keep every other rule of the non-fiction book.";
-          else if (isArticle) retryNote = "\nPREVIOUS ATTEMPT REJECTED BY THE EDITOR: " + (review.reason || "it does not meet the article standard") + ". Fix exactly this and keep every other article rule.";
-          EDITOR_REVIEW_STRICT_LEFT = 6; // something slipped through: review the next chapters too
-          lastError = new Error(`הפרק לא עבר את בדיקת האיכות הסופית: ${review.reason || "התוכן לא עומד ברמה הנדרשת"}.`);
-          continue;
-        }
-      }
-    } catch (e) {
-      if (e instanceof MissingApiKeyError) throw e;
-      lastError = new Error("בדיקת האיכות הסופית לא הושלמה — מנסים שוב.");
-      continue; // a chapter that could not be reviewed is never accepted
+    if (typeof polishChapterText === "function") {
+      const polished = polishChapterText(parsed.content, { category });
+      if (!chapterIntegrityProblem(polished, { isPoetry, isPlay })) parsed.content = polished; // polishing never damages
     }
-    if (typeof polishChapterText === "function") parsed.content = polishChapterText(parsed.content, { category });
     {
       const integrity = chapterIntegrityProblem(parsed.content, { isPoetry, isPlay });
       if (integrity && RULES_ALLOW_REWRITE) {
@@ -15899,6 +16010,9 @@ Write in English only. Return ONLY this JSON shape:
         continue;
       }
     }
+    delete parsed.checked;
+    delete parsed.shortRounds;
+    work.draft = null;
     return parsed; // passed every quality check — safe to save and show
   }
   // a chapter rejected as repetitive is never saved: it fails and is written again
@@ -15906,70 +16020,6 @@ Write in English only. Return ONLY this JSON shape:
   throw lastError || new Error("יצירת הפרק נכשלה — התוכן שהתקבל לא עמד בדרישות האיכות.");
 }
 
-// A dedicated, separate "editor" pass over an already-finished chapter —
-// deliberately a second read by the model with fresh eyes, after writing is
-// done, rather than trying to get everything right in the single writing
-// pass. Looks specifically for the failure modes that slip past the cheap
-// mechanical checks above: repeated/duplicated paragraphs or sentences, an
-// abrupt unfinished ending, internal contradictions (a detail that
-// contradicts something stated earlier in the same text), or English that
-// doesn't actually match the requested CEFR level. Returns a conservative
-// verdict — defaults to "ok" whenever the model's answer can't be parsed
-// cleanly, since a shaky review response should never itself sink an
-// otherwise-fine chapter.
-// Chapters left to review unconditionally after a review caught a problem.
-let EDITOR_REVIEW_STRICT_LEFT = 0;
-// Decides — from free, local signals only — whether this finished chapter
-// gets the (expensive) editor read. Returns the reason, or "" to skip.
-function chapterNeedsEditorReview({ content, chapterIndex, isFirst, attempt, continuations, dedupRemoved, isPoetry, isPlay, isArticle, isNF }) {
-  return ""; // the editor pass is replaced by WRITING_CONTRACT inside the chapter prompt (no second AI request)
-  if (EDITOR_REVIEW_STRICT_LEFT > 0) {
-    EDITOR_REVIEW_STRICT_LEFT--;
-    return "strict";
-  }
-  if (isArticle) return "article"; // every article is checked as an article (form, parts, accuracy)
-  // Non-fiction is guarded locally first (dedupe + nfQualityProblem gate), so the editor only
-  // reads it when it counts (first chapter, retry, stitched, dedup, leak, repetition) — saves a full
-  // extra request (tokens + time) on every clean chapter.
-  if (isPoetry || isPlay) return "form"; // no local repetition checks exist for these
-  if (isFirst || chapterIndex === 0) return "first";
-  if (attempt > 0) return "retry"; // an earlier attempt already failed
-  if (continuations > 0) return "stitched"; // text from several calls joined together
-  if (dedupRemoved > 0) return "dedup";
-  // Leaked markup / JSON / wrong-language characters in an English chapter.
-  if (/[\u0590-\u05FF]|<\/?[a-z][^>]*>|\\n|"\s*:\s*"|```/i.test(content)) return "leak";
-  // Milder repetition than the hard-reject threshold: openers or phrases starting to recur.
-  const words = _pWords(content);
-  if (words.length >= 250) {
-    const counts = {};
-    let counted = 0;
-    for (const para of _paragraphs(content)) {
-      const w = _pWords(para);
-      if (w.length < 8) continue;
-      const k = w.slice(0, 2).join(" ");
-      counts[k] = (counts[k] || 0) + 1;
-      counted++;
-    }
-    let top = 0;
-    for (const k in counts) if (counts[k] > top) top = counts[k];
-    if (counted >= 6 && top >= 3 && top / counted >= 0.18) return "openers";
-    const grams = new Map();
-    for (let i = 0; i + 6 <= words.length; i++) {
-      const g = words.slice(i, i + 6).join(" ");
-      grams.set(g, (grams.get(g) || 0) + 1);
-    }
-    let rep = 0;
-    for (const [, c] of grams) if (c >= 2) rep += c;
-    if (rep / Math.max(1, words.length - 5) >= 0.03) return "phrases";
-  }
-  // Regular audit of otherwise clean chapters: every 3rd one.
-  if (chapterIndex % 3 === 2) return "sample";
-  return "";
-}
-// The editor read is a SEPARATE request. If it merely could not be completed (quota wall, provider hiccup, unreadable
-// verdict) the finished chapter must not be thrown away and written again from scratch (that burned the quota even
-// further). Retry the review itself a few times with growing pauses; only a real "ok:false" verdict rejects a chapter.
-// If the editor is still unreachable the chapter - which already passed every local check - is accepted.
 // ONE fixed writing contract, sent with EVERY chapter request (story, poem, play, article, book), so the text is
 // written correctly the first time. It replaces the separate "editor" AI pass: no second request, no waiting, no rewrites.
 const WRITING_CONTRACT =
@@ -16023,44 +16073,40 @@ function chapterRulesProblem(content, info, { isPoetry, isPlay } = {}) {
   return "";
 }
 
-async function reviewChapterPatiently(args) {
-  const pauses = [15000, 30000, 60000];
-  for (let i = 0; ; i++) {
-    try {
-      return await reviewChapterContent(args);
-    } catch (e) {
-      if (e instanceof MissingApiKeyError) throw e;
-      if (i >= pauses.length) {
-        try { console.warn("[editor] review unavailable, accepting the chapter that passed all local checks:", e && e.message); } catch (x) {}
-        return { ok: true, skipped: true };
-      }
-      await sleep(pauses[i]);
-    }
-}
-}
-
-async function reviewChapterContent({ content, level, info, isPoetry, isArticle, isNF, isBio, onRateLimitWait }) {
-  const system = isNF
+// The only second request a chapter can cost: the editor returns corrected PARAGRAPHS, not a verdict and not a new
+// chapter. One attempt, no waiting on a quota wall: when it cannot be done the chapter is kept as the free checks left it.
+// Resolves to null (not done), or { content, rewrite, reason }.
+async function fixChapterParagraphs({ content, flaw, level, info, isPoetry, isArticle, isNF, isBio, sentenceStyle, minWords, onRateLimitWait }) {
+  const rubric = isNF
     ? "You are a strict editor reviewing a finished chapter of a NON-FICTION BOOK written for a Hebrew-speaking ESL learner. Check ONLY for real, concrete problems: (1) sentences or paragraphs that repeat or rephrase each other, or a run of sentences built on the same frame, (2) padding or loops — stretches where no new fact or explanation appears, (3) awkward, ungrammatical, unfinished or badly ordered sentences, or a chapter that stops abruptly, (4) a claim that is clearly false, invented or impossible (an invented study, quotation, statistic or date), or fiction slipping in (invented characters, dialogue, plot), (5) a footnote that is empty, generic or just repeats the text, a footnote about something the chapter text never mentions, a note with no marker in the text, or a marker without its note, (6) the English clearly far above or below the stated CEFR level, (7) leftover instructions, placeholders or a list instead of real prose, (8) the text reads as a story or a scene (it opens with a person doing something, uses 'imagine', or has invented characters) instead of explanatory non-fiction, or it is choppy: a run of short, separate, one-fact sentences or one tiny paragraph per term instead of connected paragraphs that build an explanation (easy English is fine, but the sentences must still connect). Output ONLY strict JSON: {\"ok\":true} if none of these problems are present, or {\"ok\":false,\"reason\":\"short specific reason\"} if any is. Do not flag style choices."
     : isArticle
     ? "You are a strict science/history magazine editor reviewing a finished NON-FICTION ARTICLE written for a Hebrew-speaking ESL learner. Check ONLY for real, concrete problems: (1) it is not a genuine article — it reads as a story, scene, retelling, fable or tale, has invented characters or dialogue, addresses the reader as 'you', says 'imagine', or ends with a moral; (2) its structure does not follow the parts of a professional article — a lede stating the central discovery/event/question, a paragraph saying what the article explains, then logically ordered parts (background and context, the evidence and how we know, the findings, debate/limitations, significance, what is still unknown) and a forward-looking close; or the sections repeat each other; (3) the subject is not a real, well-documented subject of science, nature, medicine, technology, archaeology, space or history; (4) it contains a statement that is factually wrong, doubtful or invented — a made-up study, researcher, institution, quotation, statistic, date, measurement or place, or a claim that experts would dispute without saying so; (5) a paragraph or idea is duplicated, it stops abruptly, or the English is clearly far above or below the stated CEFR level. Output ONLY strict JSON: {\"ok\":true} if none of these problems are present, or {\"ok\":false,\"reason\":\"short specific reason\"} if any is. Do not flag style preferences."
     : isPoetry
     ? "You are a strict editor reviewing a finished English poem written for a Hebrew-speaking ESL learner. Check ONLY for real, concrete problems: (1) it reads as genuine prose chopped into lines rather than an actual poem, (2) a stanza or line is duplicated or nearly repeated elsewhere in the poem, (3) it stops abruptly mid-thought instead of ending as a real poem should, (4) the English is clearly far above or below the stated level. Output ONLY strict JSON: {\"ok\":true} if none of these problems are present, or {\"ok\":false,\"reason\":\"short specific reason\"} if any is. Do not flag stylistic choices, subject matter, or anything that isn't one of these four concrete problems."
     : "You are a strict editor reviewing a finished chapter of English reading material written for a Hebrew-speaking ESL learner. Check ONLY for real, concrete problems: (1) a paragraph, sentence, or scene is duplicated or nearly repeated elsewhere in the same text, (2) the chapter stops abruptly mid-sentence or mid-scene instead of reaching a real stopping point, (3) a clear internal contradiction (e.g. a character or detail described one way, then a contradicting way, within this same text), (4) the English is clearly far above or below the stated CEFR level, (5) the text is visibly not real narrative/expository prose (e.g. leftover instructions, placeholder text, or a list of notes instead of the chapter itself), (6) several paragraphs restate the same idea, scene or description in different words, or a run of paragraphs opens in the same repetitive way, (7) long stretches where nothing new happens — no new event, character or development. Output ONLY strict JSON: {\"ok\":true} if none of these problems are present, or {\"ok\":false,\"reason\":\"short specific reason\"} if any is. Do not flag stylistic choices, plot content, or anything that isn't one of these seven concrete problems.";
-  const user = `Difficulty level ${level} (CEFR ${info.band}).\n\nChapter text:\n"""${content}"""\n\nReturn ONLY the JSON verdict.`;
-  let reviewErr = null;
-  for (let reviewTry = 0; reviewTry < 3; reviewTry++) {
-    try {
-      const raw = await callClaude(system + (isBio ? " This book is a BIOGRAPHY of ONE real person: the real subject, their real family, rivals and associates, real places and dates, and short, attributed quotations that are genuinely documented are EXPECTED and are NOT fiction or invented characters. Report grammar ONLY for a clear, unambiguous error that a teacher would mark wrong; never for American/British variants, minor style or a debatable choice. A repeated mention of the subject's name is natural. BUT reject at EVERY level, with a reason that starts with the word 'choppy': a run of short separate one-fact sentences, many sentences in a row that start with the name or He/She, paragraphs of only one or two sentences, a sub-heading after every few sentences, vague filler such as 'very good' or 'a lot' instead of specific documented detail, or text that reads like a simple profile or a list of facts instead of a connected biography that explains causes, motives and context. Treat as repetition ONLY a sentence or paragraph that restates the same fact or idea already given earlier (same information in other words); different facts that share a similar grammatical frame are fine. Reject only invented scenes, thoughts or dialogue, undocumented or doubtful quotations, wrong or invented dates and events, or a chapter that is not about the subject's real life." : "") + ' ALSO treat each of these as a concrete problem (same JSON answer, ok:false with the reason): misspelled, garbled or nonsense words; ungrammatical English that would teach the learner a wrong form; any Hebrew or non-English words; a name or place that changes spelling or identity inside the text; text that is not the requested kind of writing.', user, 200, onRateLimitWait, undefined, { fastFail: true });
-      const parsed = JSON.parse(cleanJson(raw));
-      if (typeof parsed.ok === "boolean") return parsed;
-      reviewErr = new Error("unreadable editor verdict");
-    } catch (e) {
-      if (e instanceof MissingApiKeyError) throw e;
-      reviewErr = e;
-    }
+  const system = {
+    cache: true,
+    text:
+      rubric.replace(/Output ONLY strict JSON:[\s\S]*?if any is\.\s*/, "") +
+      (isBio ? " This book is a BIOGRAPHY of ONE real person: the real subject, their real family, rivals and associates, real places and dates, and short, attributed quotations that are genuinely documented are EXPECTED and are NOT fiction or invented characters. Report grammar ONLY for a clear, unambiguous error that a teacher would mark wrong; never for American/British variants, minor style or a debatable choice. A repeated mention of the subject's name is natural. BUT reject at EVERY level, with a reason that starts with the word 'choppy': a run of short separate one-fact sentences, many sentences in a row that start with the name or He/She, paragraphs of only one or two sentences, a sub-heading after every few sentences, vague filler such as 'very good' or 'a lot' instead of specific documented detail, or text that reads like a simple profile or a list of facts instead of a connected biography that explains causes, motives and context. Treat as repetition ONLY a sentence or paragraph that restates the same fact or idea already given earlier (same information in other words); different facts that share a similar grammatical frame are fine. Reject only invented scenes, thoughts or dialogue, undocumented or doubtful quotations, wrong or invented dates and events, or a chapter that is not about the subject's real life." : "") + ' ALSO treat each of these as a concrete problem (same JSON answer, ok:false with the reason): misspelled, garbled or nonsense words; ungrammatical English that would teach the learner a wrong form; any Hebrew or non-English words; a name or place that changes spelling or identity inside the text; text that is not the requested kind of writing.' +
+      `\n\nLEVEL OF THIS TEXT: difficulty level ${level} (CEFR ${info.band}). Judge the level as stated above (only clearly far above or below is a problem); the exact limits below bind every paragraph YOU write.\nGrammar rules: ${info.tense}\nVocabulary rules: ${info.vocab}\n${sentenceStyle || ""}` +
+      CP.editorOutputRule(),
+  };
+  const { blocks } = CP.splitBlocks(content);
+  const user =
+    (flaw ? `AUTOMATIC CHECKS ALREADY FOUND A REAL PROBLEM (it must be corrected, "ok":true is not possible): ${flaw}\n\n` : "") +
+    `Text:\n"""\n${CP.editorText(blocks, null)}\n"""\n\nReturn ONLY the JSON.`;
+  try {
+    const raw = await callClaude(system, user, CP.editorBudget(countWords(content), !!flaw), onRateLimitWait, undefined, { fastFail: true }); // optional: never stalls the chapter
+    const v = CP.parseEditorReply(raw);
+    if (!v) return null;
+    const done = CP.applyFixes(content, v.fixes, { minWords, accept: (p) => !chapterIntegrityProblem(p, { hardOnly: true, isPoetry }) });
+    return { content: done.applied.length ? done.text : content, rewrite: !!v.rewrite, reason: v.reason || "" };
+  } catch (e) {
+    if (e instanceof MissingApiKeyError || (e && e.permanent)) throw e;
+    try { console.warn("[editor] correction not available, keeping the chapter:", e && e.message); } catch (x) {}
+    return null;
   }
-  throw reviewErr || new Error("editor review failed"); // a chapter is never accepted unreviewed
 }
 
 // Parses the model's chapter JSON, with one safety net: if output got cut
@@ -16145,6 +16191,9 @@ function salvageChapterFields(text) {
     content,
     imagePrompt: null,
     outline: null,
+    // Without these a cut-off chapter was continued with no plan (so it circled) and later chapters lost the story so far.
+    scenePlan: CP.extractJsonStringArray(text, "scenePlan") || undefined,
+    recap: extractJsonStringField(text, "recap") || undefined,
     subtopic: extractJsonStringField(text, "subtopic") || undefined,
     sourceAuthor: extractJsonStringField(text, "sourceAuthor") || undefined,
     sourceWork: extractJsonStringField(text, "sourceWork") || undefined,
@@ -16160,47 +16209,7 @@ function salvageChapterFields(text) {
 // everything that was readable up to that point, which is exactly the
 // "give back whatever survived" behavior this recovery path needs.
 function extractJsonStringField(text, fieldName) {
-  const keyIdx = text.indexOf(`"${fieldName}"`);
-  if (keyIdx === -1) return null;
-  let i = text.indexOf(":", keyIdx + fieldName.length);
-  if (i === -1) return null;
-  i++;
-  while (i < text.length && /\s/.test(text[i])) i++;
-  if (text[i] !== '"') return null;
-  i++;
-  let out = "";
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "\\") {
-      const next = text[i + 1];
-      if (next === undefined) break; // truncated mid-escape-sequence
-      const simple = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f" };
-      if (next in simple) {
-        out += simple[next];
-        i += 2;
-        continue;
-      }
-      if (next === "u") {
-        const hex = text.slice(i + 2, i + 6);
-        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
-          out += String.fromCharCode(parseInt(hex, 16));
-          i += 6;
-          continue;
-        }
-        break; // truncated unicode escape — stop here, keep what we have
-      }
-      out += next;
-      i += 2;
-      continue;
-    }
-    if (ch === '"') return out; // reached a clean, unescaped closing quote
-    out += ch;
-    i++;
-  }
-  // Ran off the end of the text mid-string: the field was truncated by the
-  // provider's output limit. Still return what was actually written so far
-  // rather than nothing — trimmed, since a cut usually lands mid-word.
-  return out.trim() ? out : null;
+  return CP.extractJsonStringField(text, fieldName);
 }
 
 // Used only to top up a chapter that came back under its required minimum
@@ -26941,6 +26950,7 @@ function App() {
     setLoadingContext(jobId, { category: { name: category.name, color: category.color, itemLabel }, level });
     setLoadingNote(jobId, null, estimateOutlineSeconds(totalChapters) + estimateChapterSeconds(info.wordsPerChapter));
     let createdShellId = null;
+    let paidPlan = null;
     try {
       const progress = state.categoryProgress[catId];
       // Step 1: plan the book — small/fast call, no chapter content yet.
@@ -26950,7 +26960,7 @@ function App() {
       // this resolves the widget just shows the category+level (this is a
       // "surprise" pick from the category, not something the reader asked
       // for by name) — the actual title appears the moment it's known.
-      const plan = await generateBookOutline({
+      const plan = BOOK_PLANS.take(`${catId}|${level}`) || await generateBookOutline({
         category,
         level,
         totalChapters,
@@ -26970,6 +26980,7 @@ function App() {
               : `כל ספקי ה-AI עמוסים כרגע — ממשיכים לנסות אוטומטית ברקע…`
           ),
       });
+      paidPlan = plan;
       const subtopicLabel = plan.subtopic;
       const source = `${plan.sourceWork || "מקור כללי"} — ${plan.sourceAuthor || "לא צוין"}`;
       const outline = plan.outline; // already sanitized to exactly totalChapters entries (or null for a single-chapter book)
@@ -27068,6 +27079,7 @@ function App() {
         ],
       });
     } catch (e) {
+      keepBookPlan(`${catId}|${level}`, paidPlan);
       if (!withApiKeyGuard(e)) setErrorMsg(describeGenerationError(e, `לא הצלחנו ליצור ${itemLabel} חדש`));
       removeLoadingJob(jobId);
       if (createdShellId) discardEmptyShell(createdShellId); // never leave an empty, unopenable shell behind
@@ -27168,6 +27180,8 @@ function App() {
     } catch (e) { console.warn("Background search start failed — searching in the app instead:", e); }
     const jobId = uid();
     activeJobIdsRef.current.add(jobId);
+    const planKey = `${_kindId}|${query}|${level}`;
+    let paidPlan = null;
     // The search query itself IS the "topic" here (the reader asked for it
     // by name), so it doubles as the story-title placeholder until the real
     // title comes back from the outline call.
@@ -27185,7 +27199,7 @@ function App() {
       // savings this whole scheme exists for. The original book at its own
       // level is never touched or overwritten; this always creates a
       // brand-new story id, so both levels keep living side by side.
-      const plan = reuseSource
+      const plan = BOOK_PLANS.take(planKey) || (reuseSource
         ? await buildLevelVariantPlan(
             reuseSource,
             level,
@@ -27218,7 +27232,8 @@ function App() {
                   ? `כל ספקי ה-AI עמוסים כרגע — ${providerLabel} הכי קרוב לחזור, מנסים אוטומטית שוב בעוד ${waitSeconds} שניות…${problem ? "\n" + problem : ""}`
                   : `כל ספקי ה-AI עמוסים כרגע — ממשיכים לנסות אוטומטית ברקע…`
               ),
-          });
+          }));
+      paidPlan = plan;
       const source = plan.source || `${plan.sourceWork || "מקור כללי"} — ${plan.sourceAuthor || "לא צוין"}`;
 
       // The model just resolved this search to a REAL, specific source work
@@ -27346,6 +27361,7 @@ function App() {
       finishLoadingSuccess(jobId, { storyId, chapterIndex: 0 }, plan.storyTitle);
       maybePushStoryToPublicLibrary({ ...shellStory, chapters: [chapter0, ...shellStory.chapters.slice(1)] });
     } catch (e) {
+      keepBookPlan(planKey, paidPlan);
       if (!withApiKeyGuard(e)) setErrorMsg(describeGenerationError(e, "לא הצלחנו למצוא/ליצור את הספר המבוקש"));
       removeLoadingJob(jobId);
     } finally {
