@@ -35,6 +35,7 @@ import { normalizeCapsWord, fixCapsSavedWords } from "./textCase.js";
 import { createPdfExtractors } from "./pdfExtract.js";
 // Token-saving chapter writing (corrects damaged paragraphs instead of rewriting whole chapters): pure module, tests/chapterPipeline.test.mjs.
 import * as CP from "./chapterPipeline.js";
+import BookFlipLoader from "./BookFlipLoader.jsx"; // the page-flipping book shown while a book is being written
 // Pixel-exact reading position (anchor word / comic page + its exact distance from the top of the screen): pure DOM module, tests/readingSpot.browser.mjs.
 import { captureTextSpot, captureComicSpot, spotToStored, hasExactSpot, alignToTop, alignComic, holdSpot, smoothAlignToTop, currentScrollY } from "./readingSpot.js";
 // E-book import (EPUB / MOBI / AZW / AZW3 / KFX / TXT): pure module, no DOM.
@@ -36734,47 +36735,6 @@ function NativeAdLibraryPair({ n = 0 }) {
   );
 }
 
-// A small hand-drawn-style decorative illustration for the loading page —
-// evokes a story being assembled piece by piece, in the same pencil-and-ink
-// engraving spirit as the app's chapter illustrations (see ILLUSTRATION_STYLE),
-// rather than a generic spinner. Pure line art so it inherits the category
-// color and sits comfortably on the paper background.
-function LoadingBookArt({ color = "#23342E", size = 108 }) {
-  const bars = [
-    { x: 4, h: 30 },
-    { x: 22, h: 52 },
-    { x: 40, h: 20 },
-    { x: 64, h: 42 },
-    { x: 82, h: 16 },
-    { x: 100, h: 60 },
-  ];
-  const baseline = 78;
-  return (
-    <svg viewBox="0 0 118 90" width={size} height={Math.round((size * 90) / 118)} fill="none" aria-hidden="true">
-      <defs>
-        <pattern id="loading-hatch" width="4" height="4" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
-          <line x1="0" y1="0" x2="0" y2="4" stroke={color} strokeWidth="0.6" opacity="0.5" />
-        </pattern>
-      </defs>
-      {bars.map((b, i) => (
-        <rect
-          key={i}
-          x={b.x}
-          y={baseline - b.h}
-          width="14"
-          height={b.h}
-          rx="1.5"
-          fill="url(#loading-hatch)"
-          stroke={color}
-          strokeWidth="1.4"
-          opacity={0.85}
-        />
-      ))}
-      <line x1="1" y1={baseline} x2="117" y2={baseline} stroke={color} strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 // A few honest, friendly status lines that rotate as generation actually
 // takes longer — this is deliberate: since chapters now go through several
 // real passes (writing, word-count top-up, a final editorial review), the
@@ -36837,7 +36797,7 @@ function StoryLoadingPage({ story, category, chapterIndex, job, onBack }) {
           alignItems: "center",
           justifyContent: "center",
           gap: 16,
-          padding: "44px 24px",
+          padding: "30px 24px 36px",
           textAlign: "center",
           background: "var(--paper-raised, #fff)",
           border: "1px solid var(--line, #ddd)",
@@ -36845,9 +36805,7 @@ function StoryLoadingPage({ story, category, chapterIndex, job, onBack }) {
           boxShadow: "0 10px 30px rgba(35,52,46,0.08)",
         }}
       >
-        <div style={{ opacity: 0.9 }}>
-          <LoadingBookArt color={accent} />
-        </div>
+        <BookFlipLoader color={accent} />
         <div style={{ position: "relative", width: ringSize, height: ringSize }}>
           <svg width={ringSize} height={ringSize} style={{ transform: "rotate(-90deg)" }}>
             <circle cx={ringSize / 2} cy={ringSize / 2} r={r} fill="none" stroke="rgba(35,52,46,0.15)" strokeWidth={stroke} />
