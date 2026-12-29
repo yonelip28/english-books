@@ -35,6 +35,11 @@ import { normalizeCapsWord, fixCapsSavedWords } from "./textCase.js";
 import { createPdfExtractors } from "./pdfExtract.js";
 // Token-saving chapter writing (corrects damaged paragraphs instead of rewriting whole chapters): pure module, tests/chapterPipeline.test.mjs.
 import * as CP from "./chapterPipeline.js";
+// Video books (a video with its transcript, highlighted while it is spoken) and home-screen shortcuts to a book.
+import * as VE from "./videoEngine.js";
+import { deleteVideo, getVideoFile } from "./videoStore.js";
+import { VideoImportModal, VideoPlayer, prepareVideo } from "./VideoBook.jsx";
+import { ShortcutDialog, readOpenRequest, applyShortcutPage } from "./shortcut.jsx";
 import BookFlipLoader from "./BookFlipLoader.jsx"; // the page-flipping book shown while a book is being written
 // Pixel-exact reading position (anchor word / comic page + its exact distance from the top of the screen): pure DOM module, tests/readingSpot.browser.mjs.
 import { captureTextSpot, captureComicSpot, spotToStored, hasExactSpot, alignToTop, alignComic, holdSpot, smoothAlignToTop, currentScrollY } from "./readingSpot.js";
@@ -6364,6 +6369,8 @@ function storyIsPublic(story) {
   if (story.categoryId === "scanText") return false;
   // An imported e-book is the same way — always private, no exception (see EBOOK_IMPORT_CATEGORY).
   if (story.categoryId === "ebookImport") return false;
+  // Videos are always private, no exception.
+  if (story.categoryId === "videoImport") return false;
   if (story.searchQuery && story.isPublic === false) return false; // a searched book of any kind keeps the private choice
   if (story.categoryId === "search" || story.categoryId === "nf_search" || story.categoryId === "pdfImport") {
     return story.isPublic !== false; // default true unless explicitly marked private
@@ -8964,6 +8971,19 @@ const EBOOK_IMPORT_CATEGORY = {
 };
 CAT_BY_ID.ebookImport = EBOOK_IMPORT_CATEGORY;
 
+// A video or film the reader added (file, link or YouTube): the text of the book is what is said in it. ALWAYS private,
+// without exception (see storyIsPublic), and the video itself never leaves the device.
+const VIDEO_IMPORT_CATEGORY = {
+  id: "videoImport",
+  name: "סרטונים וסרטים",
+  tagline: "סרטון עם תמלול שמסומן תוך כדי הדיבור",
+  topicPrompt: "",
+  icon: "Play",
+  color: "#8A4F7D",
+  artMotif: "society",
+};
+CAT_BY_ID.videoImport = VIDEO_IMPORT_CATEGORY;
+
 // Pseudo-category for words added directly through the Dictionary (not tied
 // to any story) — same purpose as SEARCH_CATEGORY above: display only.
 const DICTIONARY_CATEGORY = {
@@ -9111,6 +9131,15 @@ function AppIcon({ name, size = 16, color, className = "" }) {
         <svg {...common} fill={color || "currentColor"}>
           <rect x="6" y="4" width="4" height="16" stroke="none" />
           <rect x="14" y="4" width="4" height="16" stroke="none" />
+        </svg>
+      );
+    case "HomePlus":
+      return (
+        <svg {...common}>
+          <path d="M4 11l8-7 8 7" />
+          <path d="M6 10v10h12V10" />
+          <line x1="12" y1="12" x2="12" y2="18" />
+          <line x1="9" y1="15" x2="15" y2="15" />
         </svg>
       );
     case "Globe":
@@ -12810,7 +12839,7 @@ function chapterIntegrityProblem(content, opts) {
 function chapterIsHardBroken(story, content) {
   if (!story || story.isImported) return false;
   const c = story.categoryId;
-  if (c === "webImport" || c === "scanImport" || c === "scanText" || c === "comicImport" || c === "pdfImport" || c === "ebookImport") return false;
+  if (c === "webImport" || c === "scanImport" || c === "scanText" || c === "comicImport" || c === "pdfImport" || c === "ebookImport" || c === "videoImport") return false;
   if (typeof content !== "string" || !content.trim()) return false;
   return !!chapterIntegrityProblem(content, { hardOnly: true, isPoetry: c === "poetry" });
 }
@@ -19569,7 +19598,7 @@ const READING_FONT_SIZES = { small: 16, medium: 18, large: 21, xlarge: 24 };
 // regular categories) keep their own category color instead, so each topic
 // still reads visually consistent regardless of paper choice.
 function dropCapColorFor(story, backgroundKey, categoryColor) {
-  if (story && (story.categoryId === "search" || story.categoryId === "nf_search" || story.categoryId === "pdfImport" || story.categoryId === "webImport" || story.categoryId === "scanImport" || story.categoryId === "scanText" || story.categoryId === "comicImport" || story.categoryId === "ebookImport")) {
+  if (story && (story.categoryId === "search" || story.categoryId === "nf_search" || story.categoryId === "pdfImport" || story.categoryId === "webImport" || story.categoryId === "scanImport" || story.categoryId === "scanText" || story.categoryId === "comicImport" || story.categoryId === "ebookImport" || story.categoryId === "videoImport")) {
     const bg = READING_BACKGROUNDS[backgroundKey] || READING_BACKGROUNDS.cream;
     return bg.dropCap || categoryColor;
   }
@@ -26185,6 +26214,9 @@ function App() {
   const [showScanImport, setShowScanImport] = useState(false);
   const [showScanText, setShowScanText] = useState(false);
   const [showEbookImport, setShowEbookImport] = useState(false);
+  const [showVideoImport, setShowVideoImport] = useState(false);
+  const [videoStatus, setVideoStatus] = useState({}); // storyId -> { index, total, waiting, error }
+  const [shortcutFor, setShortcutFor] = useState(null); // story id whose home-screen shortcut is being made
   const [deleteStoryId, setDeleteStoryId] = useState(null); // story id pending delete confirmation, or null
   const [phraseMode, setPhraseMode] = useState(false);
   const [phraseAnchor, setPhraseAnchor] = useState(null);
@@ -26368,7 +26400,7 @@ function App() {
     let started = 0;
     for (const id in state.stories) {
       const st = state.stories[id];
-      if (!st || st.bookInfo || !st.storyTitle || !st.createdAt || now - st.createdAt > 86400000) continue;
+      if (!st || st.video || st.bookInfo || !st.storyTitle || !st.createdAt || now - st.createdAt > 86400000) continue;
       if (bookInfoTriedRef.current.has(id)) continue;
       const hasMaterial = (st.outline && st.outline.length) || (st.chapters && st.chapters[0] && st.chapters[0].content);
       if (!hasMaterial) continue;
@@ -29201,8 +29233,128 @@ function App() {
   // may still depend on it). If the story being deleted is the one
   // currently open, backs out to the library instead of leaving the reader
   // stranded on a story that no longer exists.
+  // ---- video books -----------------------------------------------------------------------------------------
+  const videoJobsRef = useRef(new Map()); // storyId -> AbortController
+  const videoKeys = () => ({ groq: getApiKey("groq") || (/^gsk_/.test(getApiKey("custom")) ? getApiKey("custom") : ""), gemini: getApiKey("google"), geminiModel: getModel("google") });
+
+  // Writes the transcript chapter by chapter. Safe to call again: finished chapters are never redone.
+  async function transcribeStory(storyId) {
+    if (videoJobsRef.current.has(storyId)) return;
+    const story = latestStateRef.current && latestStateRef.current.stories[storyId];
+    if (!story || !story.video || story.video.status === "done") return;
+    const controller = new AbortController();
+    videoJobsRef.current.set(storyId, controller);
+    const show = (value) => setVideoStatus((prev) => ({ ...prev, [storyId]: value }));
+    try {
+      let source;
+      if (story.video.source === "youtube") source = { youtubeUrl: story.video.url };
+      else {
+        const file = await getVideoFile(story.video.mediaId, story.video.mime);
+        if (!file) throw new Error("קובץ הסרטון לא נמצא במכשיר הזה. בחרו אותו שוב ואז לחצו ניסיון נוסף.");
+        source = { file };
+      }
+      show(null);
+      await VE.transcribeVideo({
+        source,
+        duration: story.video.duration,
+        done: story.chapters.map((c) => c.video && c.video.times !== undefined),
+        keys: videoKeys,
+        signal: controller.signal,
+        onStatus: show,
+        onChapter: (chunk, result) =>
+          setState((prev) => {
+            const st = prev.stories[storyId];
+            if (!st) return prev;
+            const chapters = st.chapters.slice();
+            chapters[chunk.index] = { ...chapters[chunk.index], content: result.content, video: { times: result.times, engine: result.engine } };
+            const done = chapters.filter((c) => c.video && c.video.times !== undefined);
+            const words = done.reduce((a, c) => a + countWords(c.content), 0) / Math.max(1, done.length);
+            const level = estimateLevelForBook(chapters.length, words);
+            const video = { ...st.video, status: done.length === chapters.length ? "done" : "transcribing" };
+            return { ...prev, stories: { ...prev.stories, [storyId]: { ...st, chapters, level, video } } };
+          }),
+      });
+      show(null);
+      showLocalReadyNotification(story.storyTitle);
+    } catch (e) {
+      if (!e || e.name !== "AbortError") {
+        console.error("transcription failed:", (e && e.message) || e, { storyId });
+        show({ error: "התמלול נעצר: " + ((e && e.message) || "שגיאה לא ידועה") });
+      }
+    } finally {
+      videoJobsRef.current.delete(storyId);
+    }
+  }
+
+  // Unfinished transcripts carry on by themselves when the app is opened again.
+  useEffect(() => {
+    if (!ready || !latestStateRef.current) return;
+    Object.values(latestStateRef.current.stories)
+      .filter((st) => st && st.categoryId === "videoImport" && st.video && st.video.status !== "done")
+      .forEach((st) => transcribeStory(st.id));
+  }, [ready]);
+
+  async function importVideo(input, { onProgress, signal }) {
+    const info = await prepareVideo(input, { backendUrl: BACKGROUND_JOBS_BACKEND_URL, onProgress, signal });
+    const plan = VE.chunkPlan(info.duration);
+    const storyId = uid();
+    const chapters = plan.map((c) => ({ title: `${VE.formatTime(c.start)} – ${VE.formatTime(c.end)}`, content: "", image: null, imageStatus: "none", video: {} }));
+    const story = {
+      id: storyId,
+      categoryId: "videoImport",
+      level: estimateLevelForBook(plan.length, 1200),
+      storyTitle: info.title,
+      tagline: "",
+      subtopic: `סרטון · ${VE.formatTime(info.duration)}`,
+      isImported: true,
+      isPublic: false, // hardcoded — see storyIsPublic()
+      frontCoverImage: null,
+      backCoverImage: null,
+      totalChapters: plan.length,
+      outline: chapters.map((c) => ({ title: c.title, summary: "" })),
+      chapters,
+      video: { source: info.source, mediaId: info.mediaId || null, youtubeId: info.youtubeId || null, url: info.url || null, mime: info.mime || null, fileName: info.fileName || null, duration: info.duration, status: "transcribing" },
+      read: false,
+      createdAt: Date.now(),
+    };
+    setState((prev) => ({ ...prev, stories: { ...prev.stories, [storyId]: story } }));
+    latestStateRef.current = { ...latestStateRef.current, stories: { ...latestStateRef.current.stories, [storyId]: story } };
+    setActiveStoryId(storyId);
+    setActiveChapterIndex(0);
+    setView("story");
+    setShowVideoImport(false);
+    transcribeStory(storyId);
+    // Deliberately no maybePushStoryToPublicLibrary call here, ever.
+  }
+
+  // ---- home-screen shortcut: "?open=<book id>" opens that book --------------------------------------------
+  // read once: a useRef argument runs on every render, and this call also cleans the address
+  const openRequestRef = useRef(undefined);
+  if (openRequestRef.current === undefined) openRequestRef.current = readOpenRequest();
+  useEffect(() => {
+    if (!ready || !state || !openRequestRef.current) return;
+    const request = openRequestRef.current;
+    openRequestRef.current = null;
+    const story = state.stories[request.id];
+    if (!story) {
+      setErrorMsg("הספר של קיצור הדרך לא נמצא כאן. ייתכן שנמחק, או שהקיצור נפתח בדפדפן אחר מזה של האפליקציה.");
+      return;
+    }
+    if (request.making) { applyShortcutPage(story, CAT_BY_ID[story.categoryId]); setShortcutFor(story.id); }
+    const last = getLastSession();
+    openStoryFromLibrary(story.id);
+    // carry on from where this book was left
+    const written = bestWrittenChapter(story);
+    if (!request.making && written >= 0 && !(last && last.storyId === story.id && written === 0)) setActiveChapterIndex(written);
+  }, [ready]);
+
   async function deleteStory(storyId) {
     const story = state.stories[storyId];
+    if (story && story.categoryId === "videoImport") {
+      const job = videoJobsRef.current.get(storyId);
+      if (job) job.abort();
+      if (story.video && story.video.mediaId) deleteVideo(story.video.mediaId);
+    }
     setState((prev) => {
       const stories = { ...prev.stories };
       delete stories[storyId];
@@ -29749,6 +29901,9 @@ function App() {
             onConsumeWordJump={() => setPendingWordJump(null)}
             onRetryChapterImage={retryChapterImage}
             onComicAction={comicAction}
+            videoStatus={videoStatus[activeStory.id] || null}
+            onRetryVideo={() => transcribeStory(activeStory.id)}
+            onShortcut={() => setShortcutFor(activeStory.id)}
           />
         )}
         {view === "words" && <WordsView state={state} setState={setState} onOpenStory={openWordSource} />}
@@ -29757,6 +29912,7 @@ function App() {
         {view === "search" && (
           <SearchView
             onSearch={createSearchedStory}
+            onOpenVideoImport={() => setShowVideoImport(true)}
             onOpenPdfImport={() => setShowPdfImport(true)}
             onOpenComicPdfImport={() => setShowComicPdfImport(true)}
             onOpenArticleImport={() => setShowArticleImport(true)}
@@ -29915,6 +30071,18 @@ function App() {
           onClose={() => setShowScanText(false)}
           onImport={importScannedTextStory}
         />
+      )}
+      {showVideoImport && (
+        <VideoImportModal
+          onClose={() => setShowVideoImport(false)}
+          onImport={importVideo}
+          keys={videoKeys}
+          useBackLayer={useBackLayer}
+          onOpenSettings={() => { setShowVideoImport(false); setSettingsInitialTab("api"); setShowSettings(true); }}
+        />
+      )}
+      {shortcutFor && state.stories[shortcutFor] && (
+        <ShortcutDialog story={state.stories[shortcutFor]} color={(CAT_BY_ID[state.stories[shortcutFor].categoryId] || {}).color} onClose={() => setShortcutFor(null)} useBackLayer={useBackLayer} />
       )}
       {showEbookImport && (
         <EbookImportModal
@@ -32147,7 +32315,7 @@ function bookSizeBandLabel(band) {
   return `${band.label} (רמה ${band.levelRange}) · ${chapters} פרקים`;
 }
 
-function SearchView({ onSearch, onOpenPdfImport, onOpenComicPdfImport, onOpenArticleImport, onOpenScanImport, onOpenScanText, onOpenEbookImport, onOpenPublicLibrary }) {
+function SearchView({ onSearch, onOpenVideoImport, onOpenPdfImport, onOpenComicPdfImport, onOpenArticleImport, onOpenScanImport, onOpenScanText, onOpenEbookImport, onOpenPublicLibrary }) {
   const h = React.createElement;
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState(10);
@@ -32673,6 +32841,13 @@ function SearchView({ onSearch, onOpenPdfImport, onOpenComicPdfImport, onOpenArt
     ),
     searchCard,
     _single ? singleLevelCard : levelCard,
+    actionCard(
+      "video",
+      "Play",
+      "יש לכם סרטון או סרט באנגלית?",
+      "העלו קובץ או הדביקו קישור. תצפו בסרטון ומתחתיו תמלול מדויק שמסומן תוך כדי הדיבור, עם תרגום בלחיצה על כל מילה. תמיד פרטי.",
+      [actionBtn("a", "Play", "הוספת סרטון", onOpenVideoImport)]
+    ),
     actionCard(
       "ebook",
       "BookOpen",
@@ -37220,6 +37395,7 @@ function LoadingOverlayCard({ job, onTap, onDismiss }) {
 // book's own metadata, or a retelling's real classic author), otherwise an
 // honest "נכתב ואוייר ע"י AI" instead of inventing one.
 function coverCreditLine(story, category) {
+  if (story.video) return story.video.source === "youtube" ? "סרטון מ-YouTube" : "סרטון פרטי שהוספתם";
   if (story.author && story.author.trim()) return story.author.trim();
   if (story.source) {
     const parts = story.source.split("—");
@@ -37229,7 +37405,7 @@ function coverCreditLine(story, category) {
   return 'נכתב ואוייר ע"י AI';
 }
 
-function CoverPageView({ story, category, isFront, onBack, onToggleLiked, onTouchStart, onTouchEnd, chapterMenu, prefs }) {
+function CoverPageView({ story, category, isFront, onBack, onShortcut, onToggleLiked, onTouchStart, onTouchEnd, chapterMenu, prefs }) {
   const realImage = isFront ? story.frontCoverImage || webImportFallbackCover(story) : story.backCoverImage;
   const fallbackChapter = isFront
     ? chapterAt(story, 0)
@@ -37245,7 +37421,7 @@ function CoverPageView({ story, category, isFront, onBack, onToggleLiked, onTouc
 
   return (
     <div>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 18 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <LevelStamp level={story.level || 1} color={category.color} small />
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#5c665f" }}>
@@ -37253,13 +37429,16 @@ function CoverPageView({ story, category, isFront, onBack, onToggleLiked, onTouc
             {category.name}
           </div>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, marginInlineStart: "auto" }}>
           <SecondaryButton
             onClick={onToggleLiked}
             style={story.liked ? { padding: "7px 10px", fontSize: 13, background: "#B5658A18", borderColor: "#B5658A", color: "#B5658A" } : { padding: "7px 10px", fontSize: 13 }}
             title={story.liked ? "הסירו מהספרים שאהבתי" : "הוסיפו לספרים שאהבתי"}
           >
             <AppIcon name={story.liked ? "HeartFill" : "Heart"} size={15} color={story.liked ? "#B5658A" : undefined} />
+          </SecondaryButton>
+          <SecondaryButton onClick={onShortcut} style={{ padding: "7px 10px", fontSize: 13 }} title="קיצור דרך למסך הבית">
+            <AppIcon name="HomePlus" size={15} />
           </SecondaryButton>
           {story.categoryId !== "webImport" && (
           <SecondaryButton onClick={() => printStory(story, category, prefs)} style={{ padding: "7px 10px", fontSize: 13 }} title="הדפסה / שמירה כ-PDF">
@@ -37971,7 +38150,7 @@ function createPageCurlController() {
   return { attach, fire, end, scrollPolicy, active: () => !!st };
 }
 
-function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectChapter, onSuppressNextScrollReset, resumeRequest, onResumeRequestHandled, savedWordsLower, savedPhrases, onWordClick: onWordClickProp, onNextChapter, onStartNext, onGoToPreviousLevel, onGoToNextLevel, nextLevelHasStory, hasPreviousLevelStory, hasNextLevelStory, onToggleRead, onToggleLiked, onBack, errorMsg, phraseMode, setPhraseMode, phraseAnchor, setPhraseAnchor, readingPrefs, isGeneratingThisChapter, loadingJob, wordJumpTarget, onConsumeWordJump, onRetryChapterImage, onComicAction }) {
+function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectChapter, onSuppressNextScrollReset, resumeRequest, onResumeRequestHandled, savedWordsLower, savedPhrases, onWordClick: onWordClickProp, onNextChapter, onStartNext, onGoToPreviousLevel, onGoToNextLevel, nextLevelHasStory, hasPreviousLevelStory, hasNextLevelStory, onToggleRead, onToggleLiked, onBack, errorMsg, phraseMode, setPhraseMode, phraseAnchor, setPhraseAnchor, readingPrefs, isGeneratingThisChapter, loadingJob, wordJumpTarget, onConsumeWordJump, onRetryChapterImage, onComicAction, videoStatus, onRetryVideo, onShortcut }) {
   // Shared by every row-1 toolbar button so they all shrink together to fit
   // the row exactly (flex:1 + minWidth:0), instead of some staying full size
   // while others get squeezed. The label itself gets ellipsis as a last
@@ -38047,7 +38226,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
   );
   const hasNextSlot = chapterIndex + 1 < story.totalChapters;
   const atStoryEnd = !hasNextSlot;
-  const isSearchStory = !!story.fromSearch || story.categoryId === "search" || story.categoryId === "nf_search" || story.categoryId === "pdfImport" || story.categoryId === "webImport" || story.categoryId === "scanImport" || story.categoryId === "scanText" || story.categoryId === "comicImport" || story.categoryId === "ebookImport";
+  const isSearchStory = !!story.fromSearch || story.categoryId === "search" || story.categoryId === "nf_search" || story.categoryId === "pdfImport" || story.categoryId === "webImport" || story.categoryId === "scanImport" || story.categoryId === "scanText" || story.categoryId === "comicImport" || story.categoryId === "ebookImport" || story.categoryId === "videoImport";
   const Icon = category.icon;
   const dropCapColor = dropCapColorFor(story, prefs.background, category.color);
   const imageAbove = true; // the chapter image always appears at the start of the chapter — in both pagination and continuous-scroll modes
@@ -38161,6 +38340,11 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
   // clears the pick, so the next resume just continues normally from
   // wherever it actually last stopped, same as before this existed.
   const pendingWordResumeRef = useRef(null); // { absoluteOffset } | null
+  // ---- video book: the video is the narrator; the word it is saying is highlighted ----
+  const isVideo = !!story.video;
+  const videoControlRef = useRef(null);
+  const [videoChar, setVideoChar] = useState(null); // character offset in chapter.content
+  useEffect(() => { setVideoChar(null); }, [chapterIndex, story.id]);
   function onWordClick(word, e, meta) {
     if (meta && meta.isCaption) {
       // A picture caption is not part of the chapter's character offsets.
@@ -38168,6 +38352,11 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
       return;
     }
     const pageBaseOffset = pageStartOffset(pageIndex);
+    if (isVideo && videoControlRef.current && Array.isArray(meta.tokens) && meta.tokenIndex != null && meta.source && meta.source.startsWith(`chapter-${chapterIndex}`)) {
+      // tapping while it plays pauses, so the translation can be read; tapping while paused = play from that word
+      if (videoControlRef.current.isPlaying()) videoControlRef.current.pause();
+      else videoControlRef.current.pickWord(pageBaseOffset + meta.tokens.slice(0, meta.tokenIndex).join("").length);
+    }
     if (readAloudStatus !== "speaking" && Array.isArray(meta.tokens) && meta.tokenIndex != null) {
       const absoluteOffset = pageBaseOffset + meta.tokens.slice(0, meta.tokenIndex).join("").length;
       pendingWordResumeRef.current =
@@ -39555,7 +39744,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
   // nudges the scroll position when the current word drifts near the edges
   // of the viewport, rather than re-centering on every single word.
   useEffect(() => {
-    if (highlightOffset == null) return;
+    if (highlightOffset == null || isVideo) return; // a video keeps its own word in view (below)
     const container = textContainerRef.current;
     if (!container) return;
     const el = container.querySelector(`span[data-tts-start="${highlightOffset}"]`);
@@ -39565,6 +39754,31 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
     const bottomBand = window.innerHeight - 120;
     if (rect.top < topBand || rect.bottom > bottomBand) {
       el.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }, [highlightOffset]);
+
+  // The video's current word: turn the page if needed, mark it, and keep it visible under the video.
+  useEffect(() => {
+    if (!isVideo) return;
+    if (videoChar == null) { setHighlightOffset(null); return; }
+    let base = 0;
+    if (paginated && pages && pages.length) {
+      let page = 0;
+      while (page < pages.length - 1 && videoChar >= base + pages[page].length) base += pages[page++].length;
+      if (page !== pageIndex) { setPageIndex(page); return; }
+    }
+    setHighlightOffset(videoChar - base);
+  }, [videoChar, pageIndex, pages]);
+  useEffect(() => {
+    if (!isVideo || highlightOffset == null || !videoControlRef.current || !videoControlRef.current.isPlaying()) return;
+    const container = textContainerRef.current;
+    const frame = document.querySelector("[data-video-frame]");
+    const el = container && container.querySelector(`span[data-tts-start="${highlightOffset}"]`);
+    if (!el || !frame) return;
+    const top = frame.getBoundingClientRect().bottom;
+    const rect = el.getBoundingClientRect();
+    if (rect.top < top + 8 || rect.bottom > window.innerHeight - 70) {
+      window.scrollBy({ top: rect.top - (top + (window.innerHeight - top) * 0.25), behavior: "smooth" });
     }
   }, [highlightOffset]);
 
@@ -39881,6 +40095,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
   if (hasCover && (chapterIndex === -1 || chapterIndex === story.totalChapters)) {
     return (
       <CoverPageView
+        onShortcut={onShortcut}
         story={story}
         category={category}
         isFront={chapterIndex === -1}
@@ -39896,7 +40111,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
 
   return (
     <div ref={readerRootRef} style={{ position: "relative" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 18 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <LevelStamp level={story.level} color={category.color} small />
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#5c665f" }}>
@@ -39909,7 +40124,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
             </div>
           )}
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, marginInlineStart: "auto" }}>
           <SecondaryButton
             onClick={() => setShowBookmarkList(true)}
             style={hasBookmark ? { padding: "7px 10px", fontSize: 13, background: category.color + "18", borderColor: category.color, color: category.color } : { padding: "7px 10px", fontSize: 13 }}
@@ -39923,6 +40138,9 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
             title={story.liked ? "הסירו מהספרים שאהבתי" : "הוסיפו לספרים שאהבתי"}
           >
             <AppIcon name={story.liked ? "HeartFill" : "Heart"} size={15} color={story.liked ? "#B5658A" : undefined} />
+          </SecondaryButton>
+          <SecondaryButton onClick={onShortcut} style={{ padding: "7px 10px", fontSize: 13 }} title="קיצור דרך למסך הבית">
+            <AppIcon name="HomePlus" size={15} />
           </SecondaryButton>
           {story.categoryId !== "webImport" && (
           <SecondaryButton onClick={() => printStory(story, category, prefs)} style={{ padding: "7px 10px", fontSize: 13 }} title="הדפסה / שמירה כ-PDF">
@@ -40179,6 +40397,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
         </div>
         {/* Row 2: read-aloud (play/pause/stop) together with the speed pills,
             in their own fixed row below — never mixed with row 1. */}
+        {!isVideo && (
         <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "nowrap", overflow: "hidden" }}>
           <ReadAloudButton
             ref={readAloudRef}
@@ -40193,6 +40412,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
             onPlayRequest={requestPlay}
           />
         </div>
+        )}
       </div>
 
       {chapterMenuUI}
@@ -40243,6 +40463,22 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
             </div>
           </div>
         )}
+        {isVideo && (
+          <VideoPlayer
+            key={story.id}
+            story={story}
+            chapter={chapter}
+            chapterIndex={Math.max(0, Math.min(story.totalChapters - 1, chapterIndex))}
+            color={category.color}
+            background={bgDef.bg}
+            controlRef={videoControlRef}
+            onWord={setVideoChar}
+            onChapter={setChapterIndex}
+            status={videoStatus}
+            onRetry={onRetryVideo}
+            backendUrl={BACKGROUND_JOBS_BACKEND_URL}
+          />
+        )}
         {chapter.comic && (
           <ComicReader
             chapter={chapter}
@@ -40255,7 +40491,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
             onAction={onComicAction ? (a) => onComicAction({ storyId: story.id, chapterIndex, ...a }) : null}
           />
         )}
-        {!chapter.comic && (imageAbove || paginated) && pageIndex === 0 && (
+        {!isVideo && !chapter.comic && (imageAbove || paginated) && pageIndex === 0 && (
           <ChapterImage seed={`${story.id}-${chapterIndex}`} color={category.color} motif={category.artMotif} chapter={chapter} onRetry={onRetryChapterImage ? () => onRetryChapterImage(story.id, chapterIndex) : null} />
         )}
         <div
@@ -48199,6 +48435,10 @@ function bookInfoPlainText(html) {
 // Text that needs no AI: built from what the book itself already knows.
 function bookInfoLocal(story, cat) {
   const title = story.storyTitle || "";
+  if (story.video) {
+    const length = VE.formatTime(story.video.duration);
+    return { he: `הסרטון "${title}" (${length}). מתחת לסרטון מופיע התמלול באנגלית של מה שנאמר בו.`, en: `"${title}" is a video (${length}) with an English transcript below it.`, local: true };
+  }
   const lvl = story.level ? getLevelInfo(story.level) : null;
   const topic = story.subtopic || story.tagline || (cat && cat.tagline) || "";
   const he = `הספר "${title}" עוסק ב${topic || "נושא מגוון"}${cat ? ` — ${cat.name}` : ""}${lvl ? `, ברמת קריאה ${lvl.band}` : ""}${
@@ -48254,6 +48494,8 @@ function parseBookInfoJson(raw) {
 // public summary (public books) -> only then a single AI request, whose result is saved everywhere above.
 function bookInfoGenerate(story, cat) {
   const id = String(story.id);
+  // a video needs no AI summary (and at first it has no words to summarise)
+  if (story.video) return Promise.resolve(bookInfoLocal(story, cat));
   const hit = bookInfoOf(story);
   if (hit && !hit.local) return Promise.resolve(hit);
   if (bookInfoInflight.has(id)) return bookInfoInflight.get(id);
@@ -48838,7 +49080,7 @@ function LibraryView({ state, setState, onOpen, onRequestDelete }) {
     const rest = CATEGORIES.filter((c) => c.id !== "articles");
     const poetryIdx = rest.findIndex((c) => c.id === "poetry");
     const ordered = articles ? [...rest.slice(0, poetryIdx + 1), articles, ...rest.slice(poetryIdx + 1)] : rest;
-    return [...ordered, SEARCH_CATEGORY, NF_SEARCH_CATEGORY, PDF_IMPORT_CATEGORY, ARTICLE_IMPORT_CATEGORY, SCAN_IMPORT_CATEGORY, SCAN_TEXT_CATEGORY, COMIC_IMPORT_CATEGORY, EBOOK_IMPORT_CATEGORY];
+    return [...ordered, SEARCH_CATEGORY, NF_SEARCH_CATEGORY, PDF_IMPORT_CATEGORY, ARTICLE_IMPORT_CATEGORY, SCAN_IMPORT_CATEGORY, SCAN_TEXT_CATEGORY, COMIC_IMPORT_CATEGORY, EBOOK_IMPORT_CATEGORY, VIDEO_IMPORT_CATEGORY];
   }, []);
 
   const stories = allStories.filter((s) => {
@@ -49063,7 +49305,7 @@ function LibraryView({ state, setState, onOpen, onRequestDelete }) {
                 // is the active topic filter, "ציבורי" is locked out and
                 // "פרטי" is locked on. The lock releases the moment a
                 // different topic chip (including "הכל") is chosen.
-                const webImportLocked = topicFilter === "webImport" || topicFilter === "scanImport" || topicFilter === "scanText" || topicFilter === "comicImport" || topicFilter === "ebookImport";
+                const webImportLocked = topicFilter === "webImport" || topicFilter === "scanImport" || topicFilter === "scanText" || topicFilter === "comicImport" || topicFilter === "ebookImport" || topicFilter === "videoImport";
                 // "הכל" here means "no filtering at all" — both category
                 // and visibility wide open — not just "any category". So
                 // selecting it also clears any active פרטי/ציבורי, and it
@@ -49138,7 +49380,7 @@ function LibraryView({ state, setState, onOpen, onRequestDelete }) {
                         key={c.id}
                         onClick={() =>
                           updateLibrarySort(
-                            c.id === "webImport" || c.id === "scanImport" || c.id === "scanText" || c.id === "comicImport" || c.id === "ebookImport"
+                            c.id === "webImport" || c.id === "scanImport" || c.id === "scanText" || c.id === "comicImport" || c.id === "ebookImport" || c.id === "videoImport"
                               ? { topicFilter: c.id, visFilter: "private" }
                               : { topicFilter: c.id }
                           )

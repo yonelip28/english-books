@@ -25,6 +25,7 @@
     "@capacitor/push-notifications": "^8.0.0",
     "firebase": "^12.6.0",
     "localforage": "1.10.0",
+    "mediabunny": "1.66.8",
     "pako": "2.1.0",
     "pdfjs-dist": "4.10.38",
     "react": "18.3.1",
