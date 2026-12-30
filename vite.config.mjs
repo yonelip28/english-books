@@ -15,6 +15,7 @@ const ROOT_STATIC_FILES = [
   "_headers",
   "_redirects",
   "privacy.html",
+  "shortcut-helper.apk", // the Android home-screen shortcut helper (source: android-shortcut-helper/)
 ];
 
 function copyRootStaticFiles() {

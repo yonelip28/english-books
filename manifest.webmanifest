@@ -9,6 +9,8 @@
   "background_color": "#ECEEE6",
   "theme_color": "#23342E",
   "lang": "he",
+  "related_applications": [{ "platform": "play", "id": "com.yonelip28.englishbooks.shortcuts" }],
+  "prefer_related_applications": false,
   "dir": "rtl",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

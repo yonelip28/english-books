@@ -1,12 +1,13 @@
-// Video books — the screen parts: adding a video (file / link / YouTube) and the player that sits above the
-// transcript and tells the reader which word is being spoken. The engine is in videoEngine.js.
+// Video and audio books — the screen parts: adding one (file / link / YouTube) and the player that sits above
+// the transcript and tells the reader which word is being spoken. The engine is in videoEngine.js.
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CHUNK_SECONDS, youtubeId, mediaDuration, decodeTimes, wordIndexAt, sentenceStart, timeOfChar, formatTime } from "./videoEngine.js";
+import { CHUNK_SECONDS, youtubeId, mediaDuration, mediaKind, decodeTimes, wordIndexAt, sentenceStart, timeOfChar, formatTime } from "./videoEngine.js";
 import { saveVideo, getVideoFile, deleteVideo } from "./videoStore.js";
 
 const newId = () => `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-const extOf = (name) => (String(name || "").match(/\.(mp4|m4v|mov|webm|mkv|ogv|mp3|m4a|ogg|wav)$/i) || [""])[0].toLowerCase();
-const TYPES = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska", ".ogv": "video/ogg", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".wav": "audio/wav" };
+const extOf = (name) => (String(name || "").match(/\.(mp4|m4v|mov|webm|mkv|ogv|mp3|m4a|aac|ogg|oga|opus|wav|flac|weba)$/i) || [""])[0].toLowerCase();
+const TYPES = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska", ".ogv": "video/ogg", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav", ".flac": "audio/flac", ".weba": "audio/webm" };
+export const MEDIA_ACCEPT = "video/*,audio/*,.mkv,.mov,.mp4,.m4v,.webm,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac,.weba";
 const titleFromName = (name) => {
   let s = String(name || "").split("/").pop();
   try { s = decodeURIComponent(s); } catch (e) { /* keep */ }
@@ -71,6 +72,43 @@ async function youtubeInfo(id) {
 
 /* ---------------------------------------------------------------- adding a video -------------------- */
 
+// A small picture of the video for the library (and the home-screen shortcut). Null when it cannot be made.
+function makeThumb(file) {
+  return new Promise((resolve) => {
+    const v = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    const done = (x) => { clearTimeout(timer); v.removeAttribute("src"); URL.revokeObjectURL(url); resolve(x); };
+    const timer = setTimeout(() => done(null), 6000);
+    const draw = () => {
+      try {
+        if (!v.videoWidth) return done(null);
+        const c = document.createElement("canvas");
+        c.width = 320;
+        c.height = 180;
+        const g = c.getContext("2d");
+        g.fillStyle = "#000";
+        g.fillRect(0, 0, 320, 180);
+        const k = Math.min(320 / v.videoWidth, 180 / v.videoHeight);
+        g.drawImage(v, (320 - v.videoWidth * k) / 2, (180 - v.videoHeight * k) / 2, v.videoWidth * k, v.videoHeight * k);
+        done(c.toDataURL("image/jpeg", 0.7));
+      } catch (e) { done(null); }
+    };
+    v.muted = true;
+    v.preload = "auto";
+    v.onerror = () => done(null);
+    v.onloadeddata = () => { v.onseeked = draw; v.currentTime = Math.min(3, (v.duration || 0) / 4) || 0.1; };
+    v.src = url;
+  });
+}
+
+// what the app needs to know about a file that is already saved on the device
+async function inspect(id, mime) {
+  const stored = await getVideoFile(id, mime);
+  const duration = await mediaDuration(stored);
+  const kind = await mediaKind(stored, mime);
+  return { duration, kind, thumb: kind === "video" ? await makeThumb(stored) : null };
+}
+
 async function download(url, backendUrl, signal) {
   try {
     const res = await fetch(url, { signal });
@@ -96,7 +134,7 @@ async function saveFromLink(link, id, backendUrl, onProgress, signal) {
   const path = new URL(link).pathname;
   if (!/^(video|audio)\//.test(type) && !extOf(path)) {
     if (res.body) res.body.cancel().catch(() => {});
-    throw new Error("הקישור מוביל לדף אינטרנט ולא לקובץ וידאו. הדביקו קישור ישיר לקובץ (MP4 / WebM) או קישור של YouTube.");
+    throw new Error("הקישור מוביל לדף אינטרנט ולא לקובץ וידאו או קול. הדביקו קישור ישיר לקובץ (MP4 / WebM / MP3) או קישור של YouTube.");
   }
   const total = Number(res.headers.get("content-length")) || 0;
   const mime = /^(video|audio)\//.test(type) ? type : TYPES[extOf(path)] || "video/mp4";
@@ -111,10 +149,8 @@ export async function prepareVideo({ file, link }, { backendUrl, onProgress, sig
     const mime = file.type || TYPES[extOf(file.name)] || "video/mp4";
     await saveVideo(id, file, { type: mime, signal, onProgress: (n) => onProgress(`שומרים במכשיר… ${Math.min(100, Math.round((n / file.size) * 100))}%`) });
     try {
-      onProgress("בודקים את הסרטון…");
-      const stored = await getVideoFile(id, mime);
-      const duration = await mediaDuration(stored);
-      return { source: "file", mediaId: id, mime, fileName: file.name, title: titleFromName(file.name), duration };
+      onProgress("בודקים את הקובץ…");
+      return { source: "file", mediaId: id, mime, fileName: file.name, title: titleFromName(file.name), ...(await inspect(id, mime)) };
     } catch (e) { await deleteVideo(id); throw e; }
   }
   const text = String(link || "").trim();
@@ -122,7 +158,7 @@ export async function prepareVideo({ file, link }, { backendUrl, onProgress, sig
   if (yt) {
     onProgress("קוראים את פרטי הסרטון מ-YouTube…");
     const info = await youtubeInfo(yt);
-    return { source: "youtube", mediaId: null, youtubeId: yt, url: `https://www.youtube.com/watch?v=${yt}`, title: info.title || "YouTube", duration: info.duration };
+    return { source: "youtube", kind: "video", thumb: `https://i.ytimg.com/vi/${yt}/mqdefault.jpg`, mediaId: null, youtubeId: yt, url: `https://www.youtube.com/watch?v=${yt}`, title: info.title || "YouTube", duration: info.duration };
   }
   let u;
   try { u = new URL(text); } catch (e) { throw new Error("זה לא נראה כמו קישור. הדביקו קישור שמתחיל ב-https://"); }
@@ -131,9 +167,8 @@ export async function prepareVideo({ file, link }, { backendUrl, onProgress, sig
   onProgress("מתחברים לקישור…");
   const got = await saveFromLink(u.href, id, backendUrl, onProgress, signal);
   try {
-    onProgress("בודקים את הסרטון…");
-    const duration = await mediaDuration(await getVideoFile(id, got.mime));
-    return { source: "url", mediaId: id, url: u.href, mime: got.mime, fileName: got.fileName, title: got.fileName, duration };
+    onProgress("בודקים את הקובץ…");
+    return { source: "url", mediaId: id, url: u.href, mime: got.mime, fileName: got.fileName, title: got.fileName, ...(await inspect(id, got.mime)) };
   } catch (e) { await deleteVideo(id); throw e; }
 }
 
@@ -180,9 +215,9 @@ export function VideoImportModal({ onClose, onImport, keys, onOpenSettings, useB
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(35,52,46,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 90, padding: 20 }} onClick={() => !busy && onClose()}>
       <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--paper)", borderRadius: 16, padding: 22, maxWidth: 440, width: "100%", boxShadow: "0 20px 50px rgba(0,0,0,0.25)", maxHeight: "90vh", overflowY: "auto" }}>
-        <div style={{ fontFamily: "'Frank Ruhl Libre', serif", fontSize: 19, fontWeight: 700, marginBottom: 8 }}>הוספת סרטון או סרט</div>
+        <div style={{ fontFamily: "'Frank Ruhl Libre', serif", fontSize: 19, fontWeight: 700, marginBottom: 8 }}>הוספת סרט, סרטון או קול</div>
         <div style={{ fontSize: 13.5, color: "#5c665f", marginBottom: 14, lineHeight: 1.6 }}>
-          הסרטון ייפתח כמו ספר: למעלה הסרטון, ומתחתיו התמלול באנגלית שמסומן תוך כדי הדיבור. לחיצה על מילה מתרגמת אותה.
+          הקובץ ייפתח כמו ספר: למעלה הנגן, ומתחתיו התמלול באנגלית שמסומן תוך כדי הדיבור. לחיצה על מילה מתרגמת אותה.
         </div>
         <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
           {tabButton("file", "קובץ מהמכשיר")}
@@ -190,15 +225,15 @@ export function VideoImportModal({ onClose, onImport, keys, onOpenSettings, useB
         </div>
         {tab === "file" ? (
           <>
-            <input ref={inputRef} type="file" accept="video/*,audio/*,.mkv,.mov,.mp4,.m4v,.webm" style={{ display: "none" }} onChange={(e) => setFile((e.target.files && e.target.files[0]) || null)} />
+            <input ref={inputRef} type="file" accept={MEDIA_ACCEPT} style={{ display: "none" }} onChange={(e) => setFile((e.target.files && e.target.files[0]) || null)} />
             <div onClick={() => !busy && inputRef.current && inputRef.current.click()} style={{ ...card, border: "1.5px dashed var(--line-strong)", padding: "18px 14px", textAlign: "center", cursor: busy ? "default" : "pointer", marginBottom: 12 }}>
-              <div style={{ fontSize: 14, wordBreak: "break-word" }}>{file ? `${file.name} (${megabytes(file.size)})` : "לחצו לבחירת סרטון"}</div>
+              <div style={{ fontSize: 14, wordBreak: "break-word" }}>{file ? `${file.name} (${megabytes(file.size)})` : "לחצו לבחירת סרטון או קובץ קול"}</div>
             </div>
           </>
         ) : (
           <>
             <input type="url" dir="ltr" value={link} disabled={busy} onChange={(e) => setLink(e.target.value)} placeholder="https://…" style={{ ...card, width: "100%", boxSizing: "border-box", padding: "12px", fontSize: 14, marginBottom: 6, color: "var(--ink)" }} />
-            <div style={{ fontSize: 12, color: "#8a938c", marginBottom: 12, lineHeight: 1.5 }}>קישור ישיר לקובץ וידאו (יורד ונשמר במכשיר), או קישור של YouTube (צריך להיות סרטון ציבורי; הוא מתנגן מ-YouTube ודורש אינטרנט).</div>
+            <div style={{ fontSize: 12, color: "#8a938c", marginBottom: 12, lineHeight: 1.5 }}>קישור ישיר לקובץ וידאו או קול (יורד ונשמר במכשיר), או קישור של YouTube (צריך להיות סרטון ציבורי; הוא מתנגן מ-YouTube ודורש אינטרנט).</div>
           </>
         )}
         {missing && (
@@ -210,7 +245,7 @@ export function VideoImportModal({ onClose, onImport, keys, onOpenSettings, useB
         {busy && <div style={{ fontSize: 13, color: "#5c665f", marginBottom: 12, display: "flex", alignItems: "center", gap: 8 }}>{spinner}{progress || "מתחילים…"}</div>}
         {err && <div style={{ fontSize: 12.5, color: "#8B3A3A", marginBottom: 12, lineHeight: 1.5 }}>{err}</div>}
         <div style={{ ...card, padding: "10px 12px", marginBottom: 14, fontSize: 12, color: "#5c665f", lineHeight: 1.6 }}>
-          🔒 תמיד פרטי: הסרטון נשמר רק במכשיר הזה ולא עולה לשום מאגר. לתמלול נשלח רק הקול אל ספק ה-AI, עם המפתח שלכם.
+          🔒 תמיד פרטי: הקובץ נשמר רק במכשיר הזה ולא עולה לשום מאגר. לתמלול נשלח רק הקול אל ספק ה-AI, עם המפתח שלכם.
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <button type="button" onClick={go} disabled={!ready} style={bigButton(true, !ready)}>{busy ? "מוסיפים…" : "הוסיפו ותמללו"}</button>
@@ -224,8 +259,8 @@ export function VideoImportModal({ onClose, onImport, keys, onOpenSettings, useB
 /* ---------------------------------------------------------------- the player ------------------------ */
 
 const POS_KEY = (storyId) => `rr-video-pos-${storyId}`;
-const readPos = (storyId) => { try { return Number(localStorage.getItem(POS_KEY(storyId))) || 0; } catch (e) { return 0; } };
-const writePos = (storyId, t) => { try { localStorage.setItem(POS_KEY(storyId), String(Math.floor(t))); } catch (e) { /* ignore */ } };
+export const readPos = (storyId) => { try { return Number(localStorage.getItem(POS_KEY(storyId))) || 0; } catch (e) { return 0; } };
+export const writePos = (storyId, t) => { try { localStorage.setItem(POS_KEY(storyId), String(Math.floor(t))); } catch (e) { /* ignore */ } };
 const RATES = [0.5, 0.75, 1, 1.25];
 
 /**
@@ -236,6 +271,8 @@ const RATES = [0.5, 0.75, 1, 1.25];
 export function VideoPlayer({ story, chapter, chapterIndex, color, background, controlRef, onWord, onChapter, status, onRetry, backendUrl }) {
   const video = story.video;
   const isYouTube = video.source === "youtube";
+  const isAudio = video.kind === "audio";
+  const Media = isAudio ? "audio" : "video";
   const [src, setSrc] = useState(null);
   const [missing, setMissing] = useState(false);
   const [again, setAgain] = useState(""); // progress text while the file is brought back
@@ -421,18 +458,24 @@ export function VideoPlayer({ story, chapter, chapterIndex, color, background, c
 
   return (
     <div data-video-frame style={{ position: "sticky", top: 0, zIndex: 25, background, margin: "-10px -14px 16px", padding: "10px 14px 8px", borderBottom: "1px solid var(--line)" }}>
-      <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", maxHeight: "42vh", background: "#000", borderRadius: 10, overflow: "hidden" }}>
+      <div style={{ position: "relative", width: "100%", ...(isAudio ? { minHeight: 118, display: "flex", flexDirection: "column", justifyContent: "flex-end", gap: 8, padding: 10, boxSizing: "border-box", background: color } : { aspectRatio: "16 / 9", maxHeight: "42vh", background: "#000" }), borderRadius: 10, overflow: "hidden" }}>
+        {isAudio && (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, color: "#fff", fontWeight: 700, fontSize: 13.5, minWidth: 0 }}>
+            <span style={{ fontSize: 26 }} aria-hidden="true">🎧</span>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", direction: "ltr" }}>{story.storyTitle}</span>
+          </div>
+        )}
         {isYouTube ? (
           <div ref={ytBoxRef} style={{ position: "absolute", inset: 0 }} />
         ) : (
           src && (
-            <video
+            <Media
               ref={elementRef.current}
               src={src}
               controls
               playsInline
               preload="metadata"
-              style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+              style={isAudio ? { width: "100%", display: "block", height: 44 } : { width: "100%", height: "100%", objectFit: "contain", display: "block" }}
               onLoadedMetadata={(e) => { e.currentTarget.playbackRate = rate; ready(); }}
               onPlay={() => { playFromPick(); run(); }}
               onPause={stop}
@@ -451,13 +494,13 @@ export function VideoPlayer({ story, chapter, chapterIndex, color, background, c
               </>
             ) : (
               <>
-                <div>{again || "קובץ הסרטון לא נמצא במכשיר הזה."}</div>
+                <div>{again || "הקובץ לא נמצא במכשיר הזה."}</div>
                 {video.source === "url" ? (
                   <button type="button" style={{ ...pill(true), flex: "none", padding: "8px 18px" }} onClick={() => bringBack(null)}>הורדה מחדש</button>
                 ) : (
                   <label style={{ ...pill(true), flex: "none", padding: "8px 18px" }}>
                     בחרו את הקובץ שוב
-                    <input type="file" accept="video/*,audio/*,.mkv" style={{ display: "none" }} onChange={(e) => e.target.files && e.target.files[0] && bringBack(e.target.files[0])} />
+                    <input type="file" accept={MEDIA_ACCEPT} style={{ display: "none" }} onChange={(e) => e.target.files && e.target.files[0] && bringBack(e.target.files[0])} />
                   </label>
                 )}
               </>
@@ -488,7 +531,7 @@ export function VideoPlayer({ story, chapter, chapterIndex, color, background, c
                 {status && status.waiting
                   ? `המכסה החינמית של התמלול נגמרה לרגע. ממשיכים אוטומטית בעוד כ-${status.waiting > 90 ? Math.ceil(status.waiting / 60) + " דקות" : status.waiting + " שניות"}.`
                   : status
-                  ? `מתמללים… קטע ${status.index + 1} מתוך ${status.total}. אפשר כבר לצפות.`
+                  ? `מתמללים… קטע ${status.index + 1} מתוך ${status.total}. אפשר כבר ${isAudio ? "להאזין" : "לצפות"}.`
                   : "ממתינים לתמלול…"}
               </span>
             </>

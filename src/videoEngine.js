@@ -250,10 +250,21 @@ export async function mediaDuration(file) {
     const url = URL.createObjectURL(file);
     const done = (fn, x) => { URL.revokeObjectURL(url); fn(x); };
     v.preload = "metadata";
-    v.onloadedmetadata = () => (v.duration > 0 && isFinite(v.duration) ? done(resolve, v.duration) : done(reject, new Error("לא הצלחנו לקרוא את אורך הסרטון.")));
-    v.onerror = () => done(reject, new Error("הדפדפן לא מצליח לפתוח את הקובץ הזה. נסו MP4 או WebM."));
+    v.onloadedmetadata = () => (v.duration > 0 && isFinite(v.duration) ? done(resolve, v.duration) : done(reject, new Error("לא הצלחנו לקרוא את אורך הקובץ.")));
+    v.onerror = () => done(reject, new Error("הדפדפן לא מצליח לפתוח את הקובץ הזה. נסו MP3, M4A, MP4 או WebM."));
     v.src = url;
   });
+}
+
+// Is there a picture, or only sound (a recording, a song, a voice message)?
+export async function mediaKind(file, type) {
+  try {
+    const { Input, BlobSource, ALL_FORMATS } = await loadMediaLib();
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    if (await input.getPrimaryVideoTrack()) return "video";
+    if (await input.getPrimaryAudioTrack()) return "audio";
+  } catch (e) { /* unknown container: go by the file type */ }
+  return /^audio\//.test(type || file.type || "") ? "audio" : "video";
 }
 
 // The sound of [start, end] as a small mono Ogg/Opus file (about 2.5 MB for 10 minutes), reading the video
@@ -274,7 +285,7 @@ export async function extractAudio(file, start, end) {
     });
     if (!conversion.isValid || !conversion.utilizedTracks.length) {
       const track = await input.getPrimaryAudioTrack();
-      if (!track) throw Object.assign(new Error("בסרטון הזה אין פס קול, ולכן אין מה לתמלל."), { fatal: true });
+      if (!track) throw Object.assign(new Error("בקובץ הזה אין פס קול, ולכן אין מה לתמלל."), { fatal: true });
       throw new Error("הדפדפן לא יכול לפענח את פס הקול של הקובץ.");
     }
     await conversion.execute();
@@ -285,7 +296,7 @@ export async function extractAudio(file, start, end) {
     if (e.fatal) throw e;
     // A small file can be sent as it is: the transcription service reads the sound out of it by itself.
     if (start === 0 && file.size <= 24 * 1024 * 1024) return file;
-    throw Object.assign(new Error("לא הצלחנו לחלץ את הקול מהסרטון (" + (e.message || e) + "). נסו קובץ MP4 עם קול AAC."), { fatal: true });
+    throw Object.assign(new Error("לא הצלחנו לחלץ את הקול מהקובץ (" + (e.message || e) + "). נסו קובץ MP3, M4A או MP4."), { fatal: true });
   }
 }
 

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The whole helper: one screen-less activity that asks Android to pin a home-screen shortcut to a book. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.yonelip28.englishbooks.shortcuts">
+
+    <!-- to find the installed reading app (WebAPK) or Chrome, so the shortcut opens in it -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="קיצורי חדר קריאה">
+        <!-- lets the website (and only it) see that the helper is installed -->
+        <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
+        <activity
+            android:name=".PinActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="englishbooks-shortcut" android:host="pin" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

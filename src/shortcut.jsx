@@ -1,10 +1,12 @@
-// A home-screen shortcut to one book. A web app cannot pin an icon by itself: Chrome does it from its own
-// menu, for the page that is open. So the app opens the book's own address ("?open=<id>") in Chrome, gives
-// that page the book's name and picture, and tells the reader the two taps. The same Chrome profile holds
-// the installed app's data, so the shortcut finds the book (and the reading position) there.
-import React, { useEffect, useState } from "react";
+// A home-screen shortcut to one book. A web app cannot pin an icon by itself. On Android the app hands the
+// book to a tiny helper app (android-shortcut-helper/), installed once, which asks Android to pin it: one tap
+// here, then Android's own "Add". Without the helper there is still the manual way: the book's own address
+// ("?open=<id>") is opened in Chrome, given the book's name and picture, and added from Chrome's menu.
+import React, { useEffect, useRef, useState } from "react";
 
 const PARAM = "open";
+export const HELPER_ID = "com.yonelip28.englishbooks.shortcuts";
+export const HELPER_APK = "/shortcut-helper.apk";
 const setUrl = (url) => { try { window.history.replaceState(window.history.state, "", url); } catch (e) { /* ignore */ } };
 
 // What the address asks for (read once at start-up); the address is then left clean.
@@ -14,8 +16,9 @@ export function readOpenRequest() {
     const id = params.get(PARAM);
     if (!id) return null;
     const making = params.get("shortcut") === "1";
+    const helperMissing = params.get("helper") === "missing";
     setUrl(making ? `${window.location.pathname}?${PARAM}=${encodeURIComponent(id)}` : window.location.pathname);
-    return { id, making };
+    return { id, making, helperMissing };
   } catch (e) { return null; }
 }
 
@@ -88,12 +91,57 @@ function restorePage() {
 export function shortcutEnvironment() {
   if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) return "native";
   if (/iPad|iPhone|iPod/.test(navigator.userAgent)) return "ios";
-  if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) return "app";
-  return "browser";
+  if (/Android/i.test(navigator.userAgent)) return "android";
+  return "desktop";
 }
+
+const isStandalone = () => !!(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
 
 export const chromeIntent = (id) =>
   `intent://${window.location.host}/?${PARAM}=${encodeURIComponent(id)}&shortcut=1#Intent;scheme=https;package=com.android.chrome;end`;
+
+// true / false, or null when the browser cannot tell.
+export async function helperInstalled() {
+  try {
+    if (!navigator.getInstalledRelatedApps) return null;
+    const apps = await navigator.getInstalledRelatedApps();
+    return apps.some((a) => a.id === HELPER_ID);
+  } catch (e) { return null; }
+}
+
+// The book's cover (or the video's picture), made small enough to travel inside the link. Null when there is
+// none, or the browser may not read it (another site's picture): the helper then draws the first letter.
+export function shortcutPicture(story, timeout = 1500) {
+  const src = story.frontCoverImage || (story.video && story.video.thumb);
+  if (!src) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const done = (value) => { clearTimeout(timer); resolve(value); };
+    const timer = setTimeout(() => resolve(null), timeout);
+    const image = new Image();
+    if (!/^(data|blob):/.test(src)) image.crossOrigin = "anonymous";
+    image.onload = () => {
+      try {
+        const scale = Math.min(1, 192 / Math.max(image.width, image.height));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(image.width * scale));
+        c.height = Math.max(1, Math.round(image.height * scale));
+        c.getContext("2d").drawImage(image, 0, 0, c.width, c.height);
+        done(c.toDataURL("image/jpeg", 0.85).split(",")[1] || null);
+      } catch (e) { done(null); }
+    };
+    image.onerror = () => done(null);
+    image.src = src;
+  });
+}
+
+// The link that hands the book to the helper. Without the helper, Chrome goes to the fallback address instead.
+export function pinIntent(story, color, picture) {
+  const enc = encodeURIComponent;
+  const title = Array.from(String(story.storyTitle || "Book")).slice(0, 60).join("");
+  const query = `id=${enc(story.id)}&title=${enc(title)}${/^#[0-9a-f]{6}$/i.test(color || "") ? `&color=${enc(color)}` : ""}`;
+  const fallback = `${window.location.origin}/?${PARAM}=${enc(story.id)}&helper=missing`;
+  return `intent://pin?${query}#Intent;scheme=englishbooks-shortcut;package=${HELPER_ID};${picture ? `S.icon=${enc(picture)};` : ""}S.browser_fallback_url=${enc(fallback)};end`;
+}
 
 const step = (n, children) => (
   <div style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 10, fontSize: 14.5, lineHeight: 1.6 }}>
@@ -103,18 +151,56 @@ const step = (n, children) => (
 );
 const button = (primary) => ({ width: "100%", padding: "11px 0", borderRadius: 10, fontFamily: "'Assistant', sans-serif", fontWeight: 700, fontSize: 14, cursor: "pointer", border: primary ? "none" : "1.5px solid var(--line-strong)", background: primary ? "var(--ink)" : "transparent", color: primary ? "var(--paper)" : "var(--ink)", marginTop: 8 });
 
-export function ShortcutDialog({ story, color, onClose, useBackLayer }) {
+const note = { fontSize: 14, lineHeight: 1.7, marginBottom: 6 };
+const small = { fontSize: 12.5, color: "#8a938c", lineHeight: 1.6, marginTop: 8 };
+
+// start: "manual" (opened in Chrome to add from the menu), "install" (came back without the helper), or
+// nothing - the normal case, where the shortcut is requested right away.
+export function ShortcutDialog({ story, color, start, onClose, useBackLayer }) {
   useBackLayer(onClose);
   const where = shortcutEnvironment();
+  const android = where === "android";
+  const inApp = isStandalone();
+  const [phase, setPhase] = useState(android ? start || "checking" : "manual");
+  const [installed, setInstalled] = useState(null);
   const [copied, setCopied] = useState(false);
+  const picture = useRef(null);
   const link = `${window.location.origin}/?${PARAM}=${encodeURIComponent(story.id)}&shortcut=1`;
+  const manualHere = where === "desktop" || (android && !inApp); // the open page itself is what gets added
+
+  const launch = () => { setPhase("launched"); window.location.href = pinIntent(story, color, picture.current); };
 
   useEffect(() => {
-    if (where !== "browser") return undefined;
+    if (!android) return undefined;
+    let alive = true;
+    Promise.all([helperInstalled(), shortcutPicture(story)]).then(([has, image]) => {
+      if (!alive) return;
+      picture.current = image;
+      setInstalled(has);
+      setPhase((now) => {
+        if (now !== "checking") return now;
+        if (has === false) return "install";
+        window.location.href = pinIntent(story, color, image);
+        return "launched";
+      });
+    });
+    return () => { alive = false; };
+  }, [story.id]);
+
+  // Back from installing the helper: notice it.
+  useEffect(() => {
+    if (!android) return undefined;
+    const look = () => { if (document.visibilityState === "visible") helperInstalled().then(setInstalled); };
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "manual" || !manualHere) return undefined;
     setUrl(`${window.location.pathname}?${PARAM}=${encodeURIComponent(story.id)}`);
     applyShortcutPage(story, { color });
     return () => { restorePage(); setUrl(window.location.pathname); };
-  }, [story.id]);
+  }, [story.id, phase]);
 
   async function copy() {
     try { await navigator.clipboard.writeText(link); setCopied(true); } catch (e) { setCopied(false); }
@@ -122,26 +208,52 @@ export function ShortcutDialog({ story, color, onClose, useBackLayer }) {
 
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(35,52,46,0.45)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 320 }} onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} dir="rtl" style={{ background: "var(--paper)", borderRadius: "18px 18px 0 0", padding: "20px 22px calc(22px + env(safe-area-inset-bottom, 0px))", width: "100%", maxWidth: 460, maxHeight: "85vh", overflowY: "auto" }}>
+      <div onClick={(e) => e.stopPropagation()} dir="rtl" role="dialog" aria-label="קיצור דרך למסך הבית" style={{ background: "var(--paper)", borderRadius: "18px 18px 0 0", padding: "20px 22px calc(22px + env(safe-area-inset-bottom, 0px))", width: "100%", maxWidth: 460, maxHeight: "85vh", overflowY: "auto" }}>
         <div style={{ fontFamily: "'Frank Ruhl Libre', serif", fontSize: 19, fontWeight: 700, marginBottom: 4 }}>קיצור דרך למסך הבית</div>
         <div dir="ltr" style={{ fontSize: 14, color: "#5c665f", marginBottom: 14, textAlign: "right" }}>{story.storyTitle}</div>
-        {where === "browser" && (
+
+        {phase === "checking" && <div style={note}>מכין את הקיצור…</div>}
+
+        {phase === "launched" && (
           <>
-            {step(1, <>לחצו על <b>⋮</b> (שלוש הנקודות של Chrome).</>)}
-            {step(2, <>בחרו <b>"הוספה למסך הבית"</b>.</>)}
-            {step(3, <>אם מוצעות שתי אפשרויות, בחרו <b>"יצירת קיצור דרך"</b> ואשרו.</>)}
-            <div style={{ fontSize: 12.5, color: "#8a938c", lineHeight: 1.6 }}>הקיצור ייפתח ישר בספר הזה, במקום שבו הפסקתם.</div>
+            <div style={note}>בחלון שנפתח לחצו <b>"הוספה"</b> — והקיצור יופיע במסך הבית.</div>
+            <button type="button" style={button(false)} onClick={launch}>לא נפתח חלון? ניסיון נוסף</button>
+            {installed !== true && <button type="button" style={button(false)} onClick={() => setPhase("install")}>התקנת אפליקציית העזר (פעם אחת)</button>}
+            <div style={small}>לא רואים את הקיצור? בחלק מהטלפונים (למשל Xiaomi) צריך לאשר לאפליקציית העזר "קיצורי דרך במסך הבית" בהגדרות.</div>
           </>
         )}
-        {where === "app" && (
+
+        {phase === "install" && (
           <>
-            <div style={{ fontSize: 14, lineHeight: 1.7, marginBottom: 6 }}>את הקיצור יוצרים מתוך Chrome. הכפתור יפתח שם את הספר, עם הוראות קצרות.</div>
+            <div style={note}>כדי שקיצורים ייווצרו בלחיצה אחת, מתקינים <b>פעם אחת</b> אפליקציית עזר זעירה.</div>
+            {step(1, <>הורידו את הקובץ.</>)}
+            {step(2, <>פתחו אותו ואשרו <b>"התקנה"</b> (אם אנדרואיד שואל, אשרו התקנה ממקור זה).</>)}
+            {step(3, <>חזרו לכאן ולחצו <b>"צרו את הקיצור"</b>.</>)}
+            {installed !== true && <a href={HELPER_APK} download="shortcut-helper.apk" style={{ ...button(true), display: "block", textAlign: "center", textDecoration: "none", boxSizing: "border-box" }}>הורדת אפליקציית העזר</a>}
+            <button type="button" style={button(installed === true)} onClick={launch}>{installed === true ? "הותקנה ✓ צרו את הקיצור" : "התקנתי — צרו את הקיצור"}</button>
+            <button type="button" style={{ ...button(false), border: "none", fontWeight: 600, textDecoration: "underline" }} onClick={() => setPhase("manual")}>בלי להתקין: הוספה ידנית דרך Chrome</button>
+          </>
+        )}
+
+        {phase === "manual" && manualHere && (
+          <>
+            {step(1, <>לחצו על <b>⋮</b> (שלוש הנקודות של Chrome).</>)}
+            {where === "desktop"
+              ? step(2, <>בחרו <b>"העברה, שמירה ושיתוף"</b> ואז <b>"יצירת קיצור דרך"</b>.</>)
+              : step(2, <>בחרו <b>"הוספה למסך הבית"</b>.</>)}
+            {where === "android" && step(3, <>אם מוצעות שתי אפשרויות, בחרו <b>"יצירת קיצור דרך"</b> ואשרו.</>)}
+            <div style={small}>הקיצור ייפתח ישר בספר הזה, במקום שבו הפסקתם.</div>
+          </>
+        )}
+        {phase === "manual" && android && inApp && (
+          <>
+            <div style={note}>את הקיצור יוצרים מתוך Chrome. הכפתור יפתח שם את הספר, עם הוראות קצרות.</div>
             <button type="button" style={button(true)} onClick={() => { window.location.href = chromeIntent(story.id); }}>פתיחה ב-Chrome ליצירת הקיצור</button>
             <button type="button" style={button(false)} onClick={copy}>{copied ? "הקישור הועתק ✓" : "לא נפתח? העתקת הקישור והדבקה ב-Chrome"}</button>
           </>
         )}
         {(where === "ios" || where === "native") && (
-          <div style={{ fontSize: 14, lineHeight: 1.7 }}>במכשיר הזה אי אפשר ליצור קיצור לספר בודד. הספר זמין תמיד בספרייה ובכפתור "הטקסט האחרון" במסך הבית.</div>
+          <div style={note}>במכשיר הזה אי אפשר ליצור קיצור לספר בודד. הספר זמין תמיד בספרייה ובכפתור "הטקסט האחרון" במסך הבית.</div>
         )}
         <button type="button" style={button(false)} onClick={onClose}>סגירה</button>
       </div>

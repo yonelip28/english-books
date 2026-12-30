@@ -39,6 +39,7 @@ import * as CP from "./chapterPipeline.js";
 import * as VE from "./videoEngine.js";
 import { deleteVideo, getVideoFile } from "./videoStore.js";
 import { VideoImportModal, VideoPlayer, prepareVideo } from "./VideoBook.jsx";
+import { MediaLibrary, MEDIA_DEFAULTS } from "./MediaLibrary.jsx";
 import { ShortcutDialog, readOpenRequest, applyShortcutPage } from "./shortcut.jsx";
 import BookFlipLoader from "./BookFlipLoader.jsx"; // the page-flipping book shown while a book is being written
 // Pixel-exact reading position (anchor word / comic page + its exact distance from the top of the screen): pure DOM module, tests/readingSpot.browser.mjs.
@@ -26217,6 +26218,7 @@ function App() {
   const [showVideoImport, setShowVideoImport] = useState(false);
   const [videoStatus, setVideoStatus] = useState({}); // storyId -> { index, total, waiting, error }
   const [shortcutFor, setShortcutFor] = useState(null); // story id whose home-screen shortcut is being made
+  const [shortcutStart, setShortcutStart] = useState(null); // "manual" / "install" when the address asked for it
   const [deleteStoryId, setDeleteStoryId] = useState(null); // story id pending delete confirmation, or null
   const [phraseMode, setPhraseMode] = useState(false);
   const [phraseAnchor, setPhraseAnchor] = useState(null);
@@ -29168,6 +29170,16 @@ function App() {
     }
   }
 
+  // A search hit in the video library: open the video's book on the chapter and word that was found.
+  function openMediaAt(storyId, chapterIndex, charOffset, word) {
+    if (!state.stories[storyId]) return;
+    setActiveStoryId(storyId);
+    setView("story");
+    setPopup(null);
+    setPendingWordJump({ storyId, chapterIndex, charOffset, word });
+    setActiveChapterIndex(chapterIndex);
+  }
+
   // Non-null while a jump from "המילים שלי" to a word's exact source spot is
   // pending — {storyId, chapterIndex, charOffset}. StoryView consumes this
   // once it's showing the right chapter (see its wordJumpTarget effect) and
@@ -29305,7 +29317,7 @@ function App() {
       level: estimateLevelForBook(plan.length, 1200),
       storyTitle: info.title,
       tagline: "",
-      subtopic: `סרטון · ${VE.formatTime(info.duration)}`,
+      subtopic: `${info.kind === "audio" ? "קובץ קול" : "סרטון"} · ${VE.formatTime(info.duration)}`,
       isImported: true,
       isPublic: false, // hardcoded — see storyIsPublic()
       frontCoverImage: null,
@@ -29313,7 +29325,7 @@ function App() {
       totalChapters: plan.length,
       outline: chapters.map((c) => ({ title: c.title, summary: "" })),
       chapters,
-      video: { source: info.source, mediaId: info.mediaId || null, youtubeId: info.youtubeId || null, url: info.url || null, mime: info.mime || null, fileName: info.fileName || null, duration: info.duration, status: "transcribing" },
+      video: { source: info.source, kind: info.kind, thumb: info.thumb || null, mediaId: info.mediaId || null, youtubeId: info.youtubeId || null, url: info.url || null, mime: info.mime || null, fileName: info.fileName || null, duration: info.duration, status: "transcribing" },
       read: false,
       createdAt: Date.now(),
     };
@@ -29340,7 +29352,8 @@ function App() {
       setErrorMsg("הספר של קיצור הדרך לא נמצא כאן. ייתכן שנמחק, או שהקיצור נפתח בדפדפן אחר מזה של האפליקציה.");
       return;
     }
-    if (request.making) { applyShortcutPage(story, CAT_BY_ID[story.categoryId]); setShortcutFor(story.id); }
+    if (request.making) applyShortcutPage(story, CAT_BY_ID[story.categoryId]);
+    if (request.making || request.helperMissing) { setShortcutStart(request.making ? "manual" : "install"); setShortcutFor(story.id); }
     const last = getLastSession();
     openStoryFromLibrary(story.id);
     // carry on from where this book was left
@@ -29725,23 +29738,34 @@ function App() {
         .lib-tile { transition: transform .12s ease; }
         .topnav-btn { flex-shrink: 0; white-space: nowrap; }
         .topnav-label-short { display: none; }
-        @media (max-width: 640px) {
+        @media (max-width: 820px) {
+          .app-header { padding-left: 10px !important; padding-right: 10px !important; gap: 4px !important; }
           .topnav { gap: 3px !important; }
-          .topnav-btn { padding: 7px 8px !important; font-size: 12px !important; gap: 4px !important; }
+          .topnav-btn { padding: 7px 6px !important; font-size: 12px !important; gap: 3px !important; }
           .topnav-label-full { display: none; }
           .topnav-label-short { display: inline; }
           .topnav-count { display: none; }
           .topnav-icon { width: 13px !important; height: 13px !important; }
           .brand-title { display: none; }
         }
-        @media (max-width: 380px) {
-          .topnav-btn { padding: 6px 6px !important; font-size: 11px !important; gap: 3px !important; }
+        @media (max-width: 400px) {
+          .topnav-btn { padding: 6px 5px !important; font-size: 11.5px !important; }
           .topnav-icon { width: 12px !important; height: 12px !important; }
+        }
+        @media (max-width: 370px) {
+          .app-header { padding-left: 6px !important; padding-right: 6px !important; }
+          .topnav { gap: 2px !important; }
+          .topnav-btn { padding: 6px 4px !important; font-size: 11px !important; }
+          .topnav-settings, .topnav-media { padding: 6px 6px !important; }
+        }
+        @media (max-width: 340px) {
+          .topnav-btn:not(.topnav-settings) .topnav-icon { display: none !important; }
         }
       `}</style>
 
       {/* Top nav */}
       <div
+        className="app-header"
         style={{
           display: "flex",
           alignItems: "center",
@@ -29793,7 +29817,10 @@ function App() {
             <span className="topnav-label-full">חיפוש ספר</span>
             <span className="topnav-label-short">חיפוש</span>
           </SecondaryButton>
-          <SecondaryButton onClick={() => setShowSettings(true)} className="topnav-btn" style={{ padding: "8px 10px", fontSize: 13 }}>
+          <SecondaryButton onClick={() => setShowVideoImport(true)} className="topnav-btn topnav-media" style={{ padding: "8px 10px", fontSize: 13 }} title="הוספת סרט, סרטון או קול" aria-label="הוספת סרט, סרטון או קול">
+            <span aria-hidden="true" style={{ fontSize: 15, lineHeight: 1 }}>🎬</span>
+          </SecondaryButton>
+          <SecondaryButton onClick={() => setShowSettings(true)} className="topnav-btn topnav-settings" style={{ padding: "8px 10px", fontSize: 13 }}>
             <AppIcon name="Settings" size={15} className="topnav-icon" />
             <span className="topnav-label-full">הגדרות</span>
           </SecondaryButton>
@@ -29907,7 +29934,7 @@ function App() {
           />
         )}
         {view === "words" && <WordsView state={state} setState={setState} onOpenStory={openWordSource} />}
-        {view === "library" && <LibraryView state={state} setState={setState} onOpen={openStoryFromLibrary} onRequestDelete={setDeleteStoryId} />}
+        {view === "library" && <LibraryView state={state} setState={setState} onOpen={openStoryFromLibrary} onRequestDelete={setDeleteStoryId} onOpenMediaAt={openMediaAt} onAddMedia={() => setShowVideoImport(true)} onShortcut={setShortcutFor} />}
         {view === "grammar" && <GrammarReferenceView state={state} />}
         {view === "search" && (
           <SearchView
@@ -30082,7 +30109,7 @@ function App() {
         />
       )}
       {shortcutFor && state.stories[shortcutFor] && (
-        <ShortcutDialog story={state.stories[shortcutFor]} color={(CAT_BY_ID[state.stories[shortcutFor].categoryId] || {}).color} onClose={() => setShortcutFor(null)} useBackLayer={useBackLayer} />
+        <ShortcutDialog story={state.stories[shortcutFor]} color={(CAT_BY_ID[state.stories[shortcutFor].categoryId] || {}).color} start={shortcutStart} onClose={() => { setShortcutFor(null); setShortcutStart(null); }} useBackLayer={useBackLayer} />
       )}
       {showEbookImport && (
         <EbookImportModal
@@ -32844,9 +32871,9 @@ function SearchView({ onSearch, onOpenVideoImport, onOpenPdfImport, onOpenComicP
     actionCard(
       "video",
       "Play",
-      "יש לכם סרטון או סרט באנגלית?",
-      "העלו קובץ או הדביקו קישור. תצפו בסרטון ומתחתיו תמלול מדויק שמסומן תוך כדי הדיבור, עם תרגום בלחיצה על כל מילה. תמיד פרטי.",
-      [actionBtn("a", "Play", "הוספת סרטון", onOpenVideoImport)]
+      "יש לכם סרט, סרטון או הקלטה באנגלית?",
+      "העלו קובץ וידאו או קול, או הדביקו קישור. מתחת לנגן יופיע תמלול מדויק שמסומן תוך כדי הדיבור, עם תרגום בלחיצה על כל מילה. תמיד פרטי.",
+      [actionBtn("a", "Play", "הוספת סרט או קול", onOpenVideoImport)]
     ),
     actionCard(
       "ebook",
@@ -33405,10 +33432,10 @@ function ConfirmDeleteModal({ story, onClose, onConfirm }) {
         }}
       >
         <div style={{ fontFamily: "'Frank Ruhl Libre', serif", fontSize: 18, fontWeight: 700, marginBottom: 10 }}>
-          למחוק את הספר?
+          {story.video ? (story.video.kind === "audio" ? "למחוק את קובץ הקול?" : "למחוק את הסרטון?") : "למחוק את הספר?"}
         </div>
         <div style={{ fontSize: 13.5, color: "#5c665f", marginBottom: 18, lineHeight: 1.6 }}>
-          "{story.storyTitle}" יימחק לצמיתות מהספרייה, כולל כל הפרקים והמילים שנשמרו ממנו. את הפעולה הזו אי אפשר לבטל.
+          "{story.storyTitle}" יימחק לצמיתות מהספרייה, {story.video ? "כולל הקובץ שנשמר במכשיר, התמלול" : "כולל כל הפרקים"} והמילים שנשמרו ממנו. את הפעולה הזו אי אפשר לבטל.
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <button
@@ -37395,7 +37422,7 @@ function LoadingOverlayCard({ job, onTap, onDismiss }) {
 // book's own metadata, or a retelling's real classic author), otherwise an
 // honest "נכתב ואוייר ע"י AI" instead of inventing one.
 function coverCreditLine(story, category) {
-  if (story.video) return story.video.source === "youtube" ? "סרטון מ-YouTube" : "סרטון פרטי שהוספתם";
+  if (story.video) return story.video.source === "youtube" ? "סרטון מ-YouTube" : story.video.kind === "audio" ? "קובץ קול פרטי שהוספתם" : "סרטון פרטי שהוספתם";
   if (story.author && story.author.trim()) return story.author.trim();
   if (story.source) {
     const parts = story.source.split("—");
@@ -48437,7 +48464,8 @@ function bookInfoLocal(story, cat) {
   const title = story.storyTitle || "";
   if (story.video) {
     const length = VE.formatTime(story.video.duration);
-    return { he: `הסרטון "${title}" (${length}). מתחת לסרטון מופיע התמלול באנגלית של מה שנאמר בו.`, en: `"${title}" is a video (${length}) with an English transcript below it.`, local: true };
+    const audio = story.video.kind === "audio";
+    return { he: `${audio ? "קובץ הקול" : "הסרטון"} "${title}" (${length}). מתחת לנגן מופיע התמלול באנגלית של מה שנאמר בו.`, en: `"${title}" is ${audio ? "an audio recording" : "a video"} (${length}) with an English transcript below it.`, local: true };
   }
   const lvl = story.level ? getLevelInfo(story.level) : null;
   const topic = story.subtopic || story.tagline || (cat && cat.tagline) || "";
@@ -49015,7 +49043,8 @@ class LibListBoundary extends React.Component {
   }
 }
 
-function LibraryView({ state, setState, onOpen, onRequestDelete }) {
+function LibraryView({ state, setState, onOpen, onRequestDelete, onOpenMediaAt, onAddMedia, onShortcut }) {
+  const libTab = state.libraryTab === "media" ? "media" : "books";
   // Title search: typing only edits the draft (libQuery); the list is filtered by
   // libAppliedQuery, which changes only when the magnifier button is pressed.
   const [libQuery, setLibQuery] = useState("");
@@ -49037,7 +49066,7 @@ function LibraryView({ state, setState, onOpen, onRequestDelete }) {
   const gridView = !!(state.readingPrefs && state.readingPrefs.libraryView === "grid");
   const sortMode = librarySort.mode;
   const sizeFilter = librarySort.sizeFilter;
-  const topicFilter = librarySort.topicFilter;
+  const topicFilter = librarySort.topicFilter === "videoImport" ? "all" : librarySort.topicFilter; // videos have their own tab
   // visFilter is independent of topicFilter: it toggles on/off (click again
   // to clear it back to null / "both"), so it can be combined with any
   // topic category at the same time — e.g. "ציבורי" + a specific category.
@@ -49056,7 +49085,7 @@ function LibraryView({ state, setState, onOpen, onRequestDelete }) {
   }
 
   const allStories = useMemo(() => {
-    const list = Object.values(state.stories);
+    const list = Object.values(state.stories).filter((s) => s.categoryId !== "videoImport");
     if (sortMode === "lastRead") {
       return list.sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) || b.createdAt - a.createdAt);
     }
@@ -49080,7 +49109,7 @@ function LibraryView({ state, setState, onOpen, onRequestDelete }) {
     const rest = CATEGORIES.filter((c) => c.id !== "articles");
     const poetryIdx = rest.findIndex((c) => c.id === "poetry");
     const ordered = articles ? [...rest.slice(0, poetryIdx + 1), articles, ...rest.slice(poetryIdx + 1)] : rest;
-    return [...ordered, SEARCH_CATEGORY, NF_SEARCH_CATEGORY, PDF_IMPORT_CATEGORY, ARTICLE_IMPORT_CATEGORY, SCAN_IMPORT_CATEGORY, SCAN_TEXT_CATEGORY, COMIC_IMPORT_CATEGORY, EBOOK_IMPORT_CATEGORY, VIDEO_IMPORT_CATEGORY];
+    return [...ordered, SEARCH_CATEGORY, NF_SEARCH_CATEGORY, PDF_IMPORT_CATEGORY, ARTICLE_IMPORT_CATEGORY, SCAN_IMPORT_CATEGORY, SCAN_TEXT_CATEGORY, COMIC_IMPORT_CATEGORY, EBOOK_IMPORT_CATEGORY];
   }, []);
 
   const stories = allStories.filter((s) => {
@@ -49184,8 +49213,42 @@ function LibraryView({ state, setState, onOpen, onRequestDelete }) {
       )}
       <div style={{ marginBottom: 18 }}>
         <div style={{ fontFamily: "'Frank Ruhl Libre', serif", fontSize: 24, fontWeight: 700 }}>הספרייה שלי</div>
-        <div style={{ color: "#5c665f", fontSize: 14, marginTop: 4 }}>כל הסיפורים שיצרתם, מקוטלגים לפי גודל הספר או לפי נושא.</div>
+        <div role="tablist" style={{ display: "flex", gap: 6, marginTop: 10, background: "var(--paper-raised)", border: "1px solid var(--line)", borderRadius: 999, padding: 4 }}>
+          {[["books", "BookMarked", "ספרים"], ["media", "Play", "סרטים וסרטונים"]].map(([key, icon, text]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={libTab === key}
+              onClick={() => setState((prev) => ({ ...prev, libraryTab: key }))}
+              style={{ flex: 1, minWidth: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, border: "none", borderRadius: 999, padding: "8px 6px", fontSize: 13.5, fontWeight: 700, cursor: "pointer", background: libTab === key ? "var(--ink)" : "transparent", color: libTab === key ? "var(--paper)" : "var(--ink)", fontFamily: "inherit" }}
+            >
+              <AppIcon name={icon} size={14} />
+              {text}
+            </button>
+          ))}
+        </div>
+        <div style={{ color: "#5c665f", fontSize: 14, marginTop: 10 }}>{libTab === "media" ? "הסרטים, הסרטונים וקובצי הקול שהוספתם. הכול פרטי ונשאר במכשיר." : "כל הסיפורים שיצרתם, מקוטלגים לפי גודל הספר או לפי נושא."}</div>
       </div>
+      {libTab === "media" ? (
+        <MediaLibrary
+          stories={Object.values(state.stories).filter((s) => s.categoryId === "videoImport")}
+          prefs={state.mediaSort}
+          onPrefs={(patch) => setState((prev) => ({ ...prev, mediaSort: { ...MEDIA_DEFAULTS, ...(prev.mediaSort || {}), ...patch } }))}
+          gridView={gridView}
+          color={VIDEO_IMPORT_CATEGORY.color}
+          onOpen={onOpen}
+          onOpenAt={onOpenMediaAt}
+          onAdd={onAddMedia}
+          onDelete={onRequestDelete}
+          onToggleLiked={toggleLiked}
+          onShortcut={onShortcut}
+          titleMatches={libraryTitleMatches}
+          useShown={useProgressiveCount}
+          Icon={AppIcon}
+        />
+      ) : (
+      <>
       <div style={{ position: "relative", marginBottom: 14 }}>
         <input
           type="text"
@@ -49621,6 +49684,8 @@ function LibraryView({ state, setState, onOpen, onRequestDelete }) {
           progressMsg={syncNowMsg}
           result={syncNowResult}
         />
+      )}
+      </>
       )}
     </div>
   );
