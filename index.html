@@ -52,7 +52,7 @@
   
   /* ---- מסך פתיחה מונפש. מתחיל בדיוק כמו מסך הפתיחה הסטטי של אנדרואיד וממשיך ממנו בתנועה. ---- */
   /* רק transform ו-opacity, כדי שהתנועה תישאר חלקה גם בזמן שהאפליקציה נטענת. */
-  #splash { position: fixed; inset: 0; z-index: 2147483647; background: #ECEEE6; display: flex; align-items: center; justify-content: center; overflow: hidden; direction: rtl; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; transition: opacity .45s ease; animation: sp-bail 0s 12s forwards; }
+  #splash { position: fixed; inset: 0; z-index: 2147483647; background: #ECEEE6; display: flex; align-items: center; justify-content: center; overflow: hidden; direction: rtl; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; transition: opacity .45s ease; animation: sp-bail 0s 22s forwards; }
   #splash.sp-out { opacity: 0; pointer-events: none; }
   #splash.sp-out .sp-stage { transform: scale(1.22); }
   .sp-stage { position: relative; flex: none; width: min(69.8vw, 300px, 69.8vh); aspect-ratio: 1; transition: transform .45s ease-in; }
@@ -146,7 +146,7 @@
     try { seen = sessionStorage.getItem('splash-seen') === '1'; sessionStorage.setItem('splash-seen', '1'); } catch (e) {}
     if (seen) { el.parentNode.removeChild(el); return; } // רענון באותו ביקור: בלי לחזור על האנימציה
     var reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var minMs = reduced ? 500 : 2600, start = Date.now(), done = false, timer;
+    var minMs = reduced ? 500 : 10000, start = Date.now(), done = false, timer;
     function hide() {
       if (done) return;
       done = true;
@@ -156,7 +156,7 @@
     }
     timer = setInterval(function () {
       var waited = Date.now() - start;
-      if ((waited >= minMs && !document.getElementById('boot')) || waited >= 9000) hide();
+      if ((waited >= minMs && !document.getElementById('boot')) || waited >= 20000) hide();
     }, 100);
     el.addEventListener('click', hide); // נגיעה במסך מדלגת
   })();

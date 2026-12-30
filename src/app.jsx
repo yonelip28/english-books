@@ -320,11 +320,14 @@ async function pullBackgroundDeliveries(arg) {
 
 // ---- remembers WHY the last background attempt fell back (shown in "בדיקת מערכת") ----
 const BG_FAILURE_KEY = "bgLastFailureV1";
-function recordBgFailure(msg) {
+// stage: "start" - the request never reached the server; "stopped" - it started and did not finish;
+// "silent" - nothing to tell the reader (the app handles it by itself, or already said what happened).
+function recordBgFailure(msg, stage = "start") {
   const text = String((msg && msg.message) || msg || "");
   try { appStorage.setItem(BG_FAILURE_KEY, JSON.stringify({ t: Date.now(), msg: text })); } catch (e) { /* ignore */ }
   // The app falls back to writing IN the app (no server, so no notification when it is left). Tell the reader why.
-  try { if (typeof window !== "undefined" && window.dispatchEvent) window.dispatchEvent(new CustomEvent("bg-fallback", { detail: text })); } catch (e) { /* ignore */ }
+  if (stage === "silent") return;
+  try { if (typeof window !== "undefined" && window.dispatchEvent) window.dispatchEvent(new CustomEvent("bg-fallback", { detail: { text, stage } })); } catch (e) { /* ignore */ }
 }
 function readBgFailure() {
   try { return JSON.parse(appStorage.getItem(BG_FAILURE_KEY) || "null"); } catch (e) { return null; }
@@ -1245,14 +1248,14 @@ function trackServerJob(ctx, opts) {
       const own = kind === "chapter" && ctx.latestStateRef && ctx.latestStateRef.current && ctx.latestStateRef.current.stories[storyId];
       keepUnfinishedServerWork({ kind, catId, level, query, chapterIndex, storyTitle: own ? own.storyTitle : null }, handed);
     } catch (e) { /* best-effort */ }
-    recordBgFailure(reason);
+    const recent = !startedAt || Date.now() - startedAt < 2 * 3600 * 1000;
+    recordBgFailure(reason, kind === "pdfImport" || !recent ? "silent" : "stopped");
     console.warn("Background job problem:", reason);
     if (kind === "pdfImport") {
       // Nothing to redo "in the app": the file is no longer here. Say what happened; picking the file again imports it in the app.
       setErrorMsg("ייבוא ה-PDF ברקע לא הושלם (" + reason + "). אפשר לבחור את הקובץ שוב.");
       return;
     }
-    const recent = !startedAt || Date.now() - startedAt < 2 * 3600 * 1000;
     if (!recent) {
       setErrorMsg("מה שביקשת ברקע לא הושלם (" + reason + "). אפשר לבקש אותו שוב.");
       return;
@@ -1320,9 +1323,10 @@ function trackServerJob(ctx, opts) {
       if (!res.ok || !job) { await giveUp((job && job.error) || "תשובה לא תקינה מהשרת"); return; }
 
       if (job.status === "running") {
-        // A job that is still "running" after 15 minutes is stuck (busy or dead
-        // provider): stop waiting and write it in the app instead of hanging forever.
-        if (startedAt && Date.now() - startedAt > 15 * 60 * 1000) { await giveUp("השרת לא סיים בזמן סביר"); return; }
+        // On a free plan a long chapter can take well over a quarter of an hour (the provider makes it wait
+        // between pieces). Taking over then only spends the same quota twice, so the app follows the server until
+        // the server's own limit (40 minutes) has passed.
+        if (startedAt && Date.now() - startedAt > 42 * 60 * 1000) { await giveUp("השרת לא סיים בזמן סביר"); return; }
         if (job.meta) {
           // An article has no chapters: drop any "chapter N" the server put in its meta.
           const m = catId === "articles" ? { ...job.meta, chapterNumber: null, totalChapters: null, chapterTitle: null } : job.meta;
@@ -2856,6 +2860,7 @@ function classifyProviderFailure(e) {
   if (e?.status === 413 || e?.tooLarge) return "toolarge";
   if (e?.isNetworkError) return "network";
   if (isTransientOverloadError(e)) return "overload";
+  if (/תשובה ריקה|empty response/i.test(detail)) return "overload"; // this request only: rest 30s, not 10 minutes
   return "error";
 }
 
@@ -4550,7 +4555,7 @@ async function firestoreListDocIds(config, path) {
   let pageToken = "";
   for (let i = 0; i < 500; i++) {
     const url = `${firestoreBaseUrl(config)}/${path}?pageSize=100&key=${encodeURIComponent(config.apiKey)}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
-    const res = await fetch(url, { headers });
+    const res = await netFetch(url, { headers });
     if (res.status === 404) break;
     if (!res.ok) throw new Error(friendlyFirestoreError(res.status, false));
     const j = await res.json();
@@ -4593,7 +4598,7 @@ async function anonymizePublicContributions(config, uid) {
     const headers = { "Content-Type": "application/json" };
     if (token) headers.Authorization = `Bearer ${token}`;
     const key = `key=${encodeURIComponent(config.apiKey)}`;
-    const res = await fetch(`${firestoreBaseUrl(config)}:runQuery?${key}`, {
+    const res = await netFetch(`${firestoreBaseUrl(config)}:runQuery?${key}`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -4611,7 +4616,7 @@ async function anonymizePublicContributions(config, uid) {
       const name = row && row.document && row.document.name;
       if (!name) continue;
       const docPath = name.slice(name.indexOf("/documents/") + "/documents/".length);
-      await fetch(`${firestoreBaseUrl(config)}/${docPath}?updateMask.fieldPaths=ownerUid&${key}`, {
+      await netFetch(`${firestoreBaseUrl(config)}/${docPath}?updateMask.fieldPaths=ownerUid&${key}`, {
         method: "PATCH",
         headers,
         body: JSON.stringify({ fields: { ownerUid: { stringValue: "" } } }),
@@ -4761,10 +4766,23 @@ function firestoreBaseUrl(config) {
   return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(config.projectId)}/databases/(default)/documents`;
 }
 
+// A dropped connection (the phone waking up, moving between Wi-Fi and mobile data) usually works a moment later.
+const isConnectionError = (e) => /failed to fetch|networkerror|network request failed|load failed/i.test(String((e && e.message) || e));
+async function netFetch(url, opts) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(url, opts);
+    } catch (e) {
+      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      if (attempt >= 2 || offline || !isConnectionError(e)) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 800 + attempt * 1700));
+    }
+  }
+}
 async function firestoreGet(config, path) {
   const token = await getGoogleIdToken(config);
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch(`${firestoreBaseUrl(config)}/${path}?key=${encodeURIComponent(config.apiKey)}`, { headers });
+  const res = await netFetch(`${firestoreBaseUrl(config)}/${path}?key=${encodeURIComponent(config.apiKey)}`, { headers });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(friendlyFirestoreError(res.status, false));
   return res.json();
@@ -4775,7 +4793,7 @@ async function firestoreSet(config, path, fields) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   const body = JSON.stringify({ fields });
-  const res = await fetch(`${firestoreBaseUrl(config)}/${path}?key=${encodeURIComponent(config.apiKey)}`, {
+  const res = await netFetch(`${firestoreBaseUrl(config)}/${path}?key=${encodeURIComponent(config.apiKey)}`, {
     method: "PATCH",
     headers,
     body,
@@ -4841,7 +4859,7 @@ async function flushPublicWriteBytes() {
 async function firestoreDelete(config, path) {
   const token = await getGoogleIdToken(config);
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch(`${firestoreBaseUrl(config)}/${path}?key=${encodeURIComponent(config.apiKey)}`, {
+  const res = await netFetch(`${firestoreBaseUrl(config)}/${path}?key=${encodeURIComponent(config.apiKey)}`, {
     method: "DELETE",
     headers,
   });
@@ -6162,7 +6180,7 @@ async function pushBackupViaServer(config, identity, state, onProgress, { includ
     });
     serverJobId = started.jobId;
   } catch (e) {
-    recordBgFailure("שליחת הגיבוי לשרת נכשלה: " + ((e && e.message) || e));
+    recordBgFailure("שליחת הגיבוי לשרת נכשלה: " + ((e && e.message) || e), "silent"); // the app backs up by itself
     console.warn("Server backup unavailable — backing up in the app instead:", e);
     return null;
   }
@@ -12318,14 +12336,18 @@ const REFUSAL_NEAR_START_PATTERN =
 // retried instantly with zero pause between tries. A transient bad response
 // (a provider having a rough moment, a momentary safety-filter misfire,
 // output degraded because every configured provider is under heavy load
-// right now) often clears up given a few seconds; hammering the same
+// right now) often clears up given a moment; hammering the same
 // request again immediately just tends to repeat the same bad luck. Kept
-// deliberately short per step (a few seconds up to a cap) — this is extra
+// deliberately short per step (under a few seconds) — this is extra
 // patience layered on top of already-generous attempt counts, not a
 // replacement for them, so a real generation still finishes in well under a
 // couple of minutes even in the worst case.
 function qualityRetryDelayMs(attempt) {
-  return Math.min(20000, 2500 * (attempt + 1));
+  return Math.min(3000, 800 * attempt);
+}
+// How many "continue the chapter" requests a gap of this many words may take (about 300 words each, plus slack).
+function continuationBudget(missingWords) {
+  return Math.min(24, Math.max(7, Math.ceil(Math.max(0, missingWords) / 300) + 3));
 }
 
 // Same idea as looksLikeBrokenGeneration, but for a TITLE (storyTitle,
@@ -15856,7 +15878,15 @@ Write in English only. Return ONLY this JSON shape:
     let segGuidance = "";
     let lastContinuationError = null;
     let failuresInRow = 0; // a provider that keeps failing is not asked seven times over
-    while (countWords(parsed.content) + closingWords < minWordsRequired && guard < 7) {
+    // A long chapter comes in many small pieces on a free plan, so the number of requests follows what is
+    // still missing. Past the first seven, it goes on only while the text keeps growing.
+    const wordsAtStart = countWords(parsed.content);
+    const maxContinuations = continuationBudget(minWordsRequired - wordsAtStart - closingWords);
+    let sinceGrowth = 0;
+    let lastCount = wordsAtStart;
+    while (countWords(parsed.content) + closingWords < minWordsRequired && guard < maxContinuations && !(guard >= 7 && sinceGrowth >= 3)) {
+      sinceGrowth = countWords(parsed.content) - lastCount >= 40 ? 0 : sinceGrowth + 1;
+      lastCount = countWords(parsed.content);
       guard++;
       let more;
       try {
@@ -15931,7 +15961,8 @@ Write in English only. Return ONLY this JSON shape:
         lastContinuationError && isQuotaOrRateLimitError(lastContinuationError)
           ? new Error(describeGenerationError(lastContinuationError, "לא ניתן היה להשלים את הפרק"))
           : new Error(`הפרק יצא קצר או פגום מדי (${countWords(parsed.content)} מילים, נדרשות לפחות ${minWordsRequired}) גם אחרי ניסיונות השלמה.`);
-      if (!lastContinuationError) parsed.shortRounds = (parsed.shortRounds || 0) + 1;
+      // only a draft that has stopped growing counts against itself
+      if (!lastContinuationError) parsed.shortRounds = countWords(parsed.content) - wordsAtStart >= 150 ? 0 : (parsed.shortRounds || 0) + 1;
       if (parsed.shortRounds >= 2) work.draft = null;
       continue;
     }
@@ -25916,14 +25947,21 @@ function App() {
     return true;
   };
   useEffect(() => { if (__rrEnsureGuard) __rrEnsureGuard(); }, [view]);
-  const bgNoticeAtRef = useRef(0);
+  const bgNoticeAtRef = useRef({});
   useEffect(() => {
     const onFallback = (ev) => {
       const now = Date.now();
-      if (now - bgNoticeAtRef.current < 60000) return;
-      bgNoticeAtRef.current = now;
-      const reason = String((ev && ev.detail) || "").replace(/^שליח[^:]*:\s*/, "").slice(0, 160);
-      setTimeout(() => setErrorMsg("היצירה ברקע בשרת לא התחילה (" + reason + "), לכן היא נכתבת בתוך האפליקציה: צריך להשאיר אותה פתוחה, ולא תגיע התראה כשזה מוכן. פרטים: הגדרות ← בדיקת מערכת."), 1500);
+      const { text = "", stage = "start" } = (ev && ev.detail) || {};
+      // an unreachable server stays unreachable for a while: say it once, not on every new book
+      const quiet = stage === "stopped" ? 60000 : 30 * 60000;
+      if (now - (bgNoticeAtRef.current[stage] || 0) < quiet) return;
+      bgNoticeAtRef.current[stage] = now;
+      let reason = String(text).replace(/^שליח[^:]*:\s*/, "").slice(0, 160);
+      if (isConnectionError({ message: reason })) reason = "השרת לא זמין כרגע";
+      const lead = stage === "stopped"
+        ? "היצירה בשרת נעצרה (" + reason + "). ממשיכים אותה בתוך האפליקציה מהמקום שנעצרה"
+        : "היצירה ברקע בשרת לא התחילה (" + reason + "), לכן היא נכתבת בתוך האפליקציה";
+      setTimeout(() => setErrorMsg(lead + ": צריך להשאיר אותה פתוחה, ולא תגיע התראה כשזה מוכן. פרטים: הגדרות ← בדיקת מערכת."), 1500);
     };
     window.addEventListener("bg-fallback", onFallback);
     return () => window.removeEventListener("bg-fallback", onFallback);
@@ -26499,6 +26537,12 @@ function App() {
   // until the reader connects manually.
   const cloudBackupFirstDirty = useRef(0);
   const cloudBackupFails = useRef(0);
+  // A lost connection is retried by itself and is not worth a banner until it keeps failing.
+  const reportBackupFailure = (e) => {
+    if (!isConnectionError(e)) { setCloudSyncStatus({ state: "error", message: (e && e.message) || "גיבוי אוטומטי נכשל" }); return; }
+    if (cloudBackupFails.current < 4) { setCloudSyncStatus(null); return; }
+    setCloudSyncStatus({ state: "error", message: "אין כרגע חיבור לענן. המידע שמור במכשיר, והגיבוי ינסה שוב לבד." });
+  };
   useEffect(() => {
     if (!ready || !state) return;
     if (!getAutoSync() || !cloudReady()) return;
@@ -26525,7 +26569,7 @@ function App() {
         setCloudSyncStatus({ state: "done", message: "הגיבוי עודכן" });
       } catch (e) {
         cloudBackupFails.current++;
-        setCloudSyncStatus({ state: "error", message: e.message || "גיבוי אוטומטי נכשל" });
+        reportBackupFailure(e);
         // retry by itself with growing pauses (30s, 1m, 2m … up to 10m) instead of waiting for the next edit
         cloudBackupFirstDirty.current = Date.now();
         cloudSyncTimer.current = setTimeout(attempt, Math.min(600000, 30000 * 2 ** Math.min(5, cloudBackupFails.current - 1)));
@@ -26543,8 +26587,8 @@ function App() {
       clearTimeout(cloudSyncTimer.current);
       cloudSyncTimer.current = setTimeout(async () => {
         if (getCloudConfig() && !getGoogleUser()) return;
-        try { await pushBackup(latestStateRef.current, undefined, false, { includePrivate: true }); setCloudSyncStatus({ state: "done", message: "הגיבוי עודכן" }); }
-        catch (e) { setCloudSyncStatus({ state: "error", message: e.message || "גיבוי אוטומטי נכשל" }); }
+        try { await pushBackup(latestStateRef.current, undefined, false, { includePrivate: true }); cloudBackupFails.current = 0; setCloudSyncStatus({ state: "done", message: "הגיבוי עודכן" }); }
+        catch (e) { cloudBackupFails.current++; reportBackupFailure(e); }
       }, 2000);
     };
     window.addEventListener("online", kick);
