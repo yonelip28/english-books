@@ -1099,7 +1099,7 @@ async function startPdfImportViaBackend({ file, mode, isPublic, onProgress }, ct
     const started = await startBackgroundJob({ kind: "pdfImport", mode, fileId, fileName: file.name || "import.pdf", isPublic: isPublic !== false, estimateSeconds: est });
     serverJobId = started.jobId;
   } catch (e) {
-    recordBgFailure("שליחת ה-PDF לשרת נכשלה: " + ((e && e.message) || e));
+    recordBgFailure("שליחת ה-PDF לשרת נכשלה: " + ((e && e.message) || e), e && e.storageDown ? "silent" : "start");
     console.warn("Background PDF import unavailable — importing in the app instead:", e);
     return false;
   }
@@ -7098,7 +7098,23 @@ async function readJsonSafe(res) {
 // Uploads bytes through the backend; resolves to the new file's id.
 // opts: { name, kind, visibility, contentType, resumeKey }
 async function uploadFileToBackend(bytes, opts) {
+  // The server recently had nowhere to keep files: don't send the same megabytes again and again (phone data and the
+  // server's monthly traffic). The file stays on this device and a later backup sends it.
+  if (Date.now() < Number(appStorage.getItem(FILE_STORAGE_PAUSE_KEY) || 0)) throw Object.assign(new Error(FILE_STORAGE_DOWN), { storageDown: true });
   return bytes.length <= FILE_SINGLE_UPLOAD_MAX ? uploadFileSingle(bytes, opts) : uploadFileChunked(bytes, opts, false);
+}
+
+const FILE_STORAGE_PAUSE_KEY = "fileStoragePausedUntilV1";
+const FILE_STORAGE_PAUSE_MS = 30 * 60 * 1000;
+const FILE_STORAGE_DOWN = "אחסון הקבצים בענן לא זמין כרגע. הקובץ שמור במכשיר, וננסה שוב מאוחר יותר.";
+// The server's answer to a failed upload; a storage failure (not a network blip) also pauses further uploads.
+function uploadError(res, data, fallback) {
+  const err = new Error((data && data.error) || `${fallback} (${res.status})`);
+  if (data && (data.code === "storage_unavailable" || (res.status >= 500 && /אחסון/.test(data.error || "")))) {
+    err.storageDown = true;
+    try { appStorage.setItem(FILE_STORAGE_PAUSE_KEY, String(Date.now() + FILE_STORAGE_PAUSE_MS)); } catch (e) { /* best-effort */ }
+  }
+  return err;
 }
 
 async function uploadFileSingle(bytes, { name, kind, visibility, contentType }) {
@@ -7114,7 +7130,7 @@ async function uploadFileSingle(bytes, { name, kind, visibility, contentType }) 
     body: bytes,
   });
   const data = await readJsonSafe(res);
-  if (!res.ok || !data || !data.id) throw new Error((data && data.error) || `העלאת הקובץ נכשלה (${res.status})`);
+  if (!res.ok || !data || !data.id) throw uploadError(res, data, "העלאת הקובץ נכשלה");
   return data.id;
 }
 
@@ -7144,7 +7160,7 @@ async function uploadFileChunked(bytes, { name, kind, visibility, contentType, r
       body: JSON.stringify({ size: bytes.length, name, kind, visibility, contentType }),
     });
     const cj = await readJsonSafe(cr);
-    if (!cr.ok || !cj || !cj.uploadId) throw new Error((cj && cj.error) || `פתיחת ההעלאה נכשלה (${cr.status})`);
+    if (!cr.ok || !cj || !cj.uploadId) throw uploadError(cr, cj, "פתיחת ההעלאה נכשלה");
     uploadId = cj.uploadId; chunkSize = cj.chunkSize || chunkSize; received = 0;
     writeSession(uploadId);
   }
@@ -7176,7 +7192,7 @@ async function uploadFileChunked(bytes, { name, kind, visibility, contentType, r
 
   const done = await fetch(uploadsUrl("/complete"), { method: "POST", headers });
   const dj = await readJsonSafe(done);
-  if (!done.ok || !dj || !dj.id) throw new Error((dj && dj.error) || `סיום ההעלאה נכשל (${done.status})`);
+  if (!done.ok || !dj || !dj.id) throw uploadError(done, dj, "סיום ההעלאה נכשל");
   writeSession(null);
   return dj.id;
 }
