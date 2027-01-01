@@ -43687,6 +43687,7 @@ function SpellingGame({ userWords }) {
   });
   const gameIdRef = useRef(boot ? boot.id : "sp" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
   const createdAtRef = useRef(boot ? boot.createdAt || Date.now() : Date.now());
+  const btn = { padding: "9px 14px", fontSize: 13.5 };
   const [round, setRound] = useState(0);
   const [items, setItems] = useState(() => (boot ? boot.items : buildSpellingItems(userWords)));
   const [view, setView] = useState("play"); // "play" | "history"
@@ -44039,9 +44040,10 @@ function cwMakeHint(sentence, word) {
 }
 function CrosswordGame({ userWords }) {
   const userMap = useMemo(() => pyrBuildUserMap(userWords), [userWords]);
+  const btn = { padding: "9px 14px", fontSize: 13.5 };
   const userMapRef = useRef(userMap);
   userMapRef.current = userMap;
-  const [puzzle, setPuzzle] = useState(null); // { words: [{word, he, r, c, dir, num}], rows, cols }
+  const [puzzle, setPuzzle] = useState(undefined); // { words: [{word, he, r, c, dir, num}], rows, cols }
   const [letters, setLetters] = useState({}); // "r,c" -> letter
   const [status, setStatus] = useState({}); // "r,c" -> "ok" | "bad"
   const [revealed, setRevealed] = useState(false);
@@ -44364,6 +44366,9 @@ function CrosswordGame({ userWords }) {
   if (view === "history") {
     return <GameHistory store={{ load: cwLoadGames }} touched={cwTouched} describe={cwDescribe} currentId={gameIdRef.current} onOpen={loadGame} onBack={() => setView("play")} />;
   }
+  if (puzzle === undefined) {
+    return <div style={{ padding: "30px 0", textAlign: "center", color: "#5c665f", fontSize: 14 }}>בונים את המשחק…</div>;
+  }
   if (!puzzle) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12, alignItems: "center", textAlign: "center", padding: "14px 0" }}>
@@ -44581,7 +44586,7 @@ function WordSearchGame({ userWords }) {
   const userMap = useMemo(() => pyrBuildUserMap(userWords), [userWords]);
   const userMapRef = useRef(userMap);
   userMapRef.current = userMap;
-  const [puzzle, setPuzzle] = useState(null); // { grid: [25 strings], words: [{word, he, r1, c1, r2, c2}] }
+  const [puzzle, setPuzzle] = useState(undefined); // { grid: [25 strings], words: [{word, he, r1, c1, r2, c2}] }
   const [found, setFound] = useState([]); // [{ i: word index, r1, c1, r2, c2 }]
   const [start, setStart] = useState(null); // { r, c }: the first tapped letter
   const [revealed, setRevealed] = useState(false);
@@ -44665,6 +44670,9 @@ function WordSearchGame({ userWords }) {
   const rowBtn = { padding: "9px 8px", fontSize: 13, gap: 5, whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0, justifyContent: "center" };
   if (view === "history") {
     return <GameHistory store={WS_STORE} touched={wsTouched} describe={wsDescribe} currentId={gameIdRef.current} onOpen={loadGame} onBack={() => setView("play")} />;
+  }
+  if (puzzle === undefined) {
+    return <div style={{ padding: "30px 0", textAlign: "center", color: "#5c665f", fontSize: 14 }}>בונים את המשחק…</div>;
   }
   if (!puzzle) {
     return (
@@ -47946,7 +47954,7 @@ function WordsView({ state, setState, onOpenStory }) {
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {words.slice(0, shownWords).map((w) => {
-          const cat = CAT_BY_ID[w.categoryId];
+          const cat = CAT_BY_ID[w.categoryId] || { name: "", color: "#8a9089" };
           return (
             <div
               key={w.id}
