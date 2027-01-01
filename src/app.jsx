@@ -9451,7 +9451,7 @@ const LANGUAGE_BASICS = [
     usage: "משפט נושא, פרטים תומכים ומשפט מסכם. במקום רצף משפטים קצרים מחברים רעיונות.",
     examples: ["In my opinion, online courses are useful because students can study at home."] },
   { kind: "basics", level: 0, category: "basics", title: "Common mistakes and confusing words", heTitle: "מילים מבלבלות וטעויות נפוצות", heDesc: "זוגות שנוטים להתבלבל בהם.",
-    structure: "effect (שם עצם: השפעה) / affect (פועל: להשפיע).\nlecturer (מרצה) / lecture (הרצאה).\nstudy (לומדים, מתאמנים בחומר) / learn (רוכשים ידע או מיומנות).\nplan (לתכנן) / plain (פשוט, חלק).\ndifficulty (קושי, שם עצם) / difficult (קשה, שם תואר).\ngive someone something (בלי to): It gives students a chance.\nmarried to (ולא married with).\nour לפני שם עצם, us אחרי פועל.\nchild → children (בלי s).",
+    structure: "effect (שם עצם: השפעה) / affect (פועל: להשפיע).\nlecturer (מרצה) / lecture (הרצאה).\nstudy (לומדים, מתאמנים בחומר) / learn (רוכשים ידע או מיומנות).\nplan (לתכנן) / plain (פשוט, חלק).\nunderstand (להבין) / realise (לשים לב, להיווכח).\nin contrast to (בניגוד ל-), in terms of (מבחינת).\ndifficulty (קושי, שם עצם) / difficult (קשה, שם תואר).\ngive someone something (בלי to): It gives students a chance.\nmarried to (ולא married with).\nour לפני שם עצם, us אחרי פועל.\nchild → children (בלי s).",
     usage: "כדאי לבדוק אותן לפני שמגישים טקסט.",
     examples: ["Noise affects my sleep.", "The effect was clear."] },
 ];
