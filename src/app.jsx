@@ -831,7 +831,7 @@ async function createNewStoryViaBackendImpl(catId, level, avoidTopics, ctx) {
 
   // The same generation-pace limit the in-app generator enforces.
   const info = getLevelInfo(level);
-  const paceBlock = getGenerationPaceBlock(info.wordsPerChapter);
+  const paceBlock = getGenerationPaceBlock(textWords(catId, level));
   if (paceBlock) {
     if (setPaceWaitUntil) setPaceWaitUntil(Date.now() + paceBlock.waitMs);
     return;
@@ -844,7 +844,7 @@ async function createNewStoryViaBackendImpl(catId, level, avoidTopics, ctx) {
   // Same progress-ring estimate an in-app generation uses.
   let est = 180;
   try {
-    est = estimateOutlineSeconds(catId === "poetry" ? 1 : info.chapters) + estimateChapterSeconds(info.wordsPerChapter);
+    est = estimateOutlineSeconds(catId === "poetry" ? 1 : info.chapters) + estimateChapterSeconds(textWords(catId, level));
   } catch (e) { /* keep the default */ }
 
   let serverJobId;
@@ -1162,7 +1162,7 @@ async function startChapterViaBackend({ story, targetIndex }, ctx) {
     totalChapters: story.totalChapters > 1 ? story.totalChapters : null,
     chapterTitle: outlineEntry && story.totalChapters > 1 ? outlineEntry.title : null,
   });
-  const est = estimateChapterSeconds(info.wordsPerChapter);
+  const est = estimateChapterSeconds(textWords(story.categoryId, story.level));
   setLoadingNote(jobId, null, est);
   setLoadingTarget(jobId, { storyId: story.id, chapterIndex: targetIndex });
 
@@ -15625,7 +15625,183 @@ function keepUnfinishedServerWork({ kind, catId, level, query, storyTitle, chapt
   const title = kind === "chapter" ? storyTitle : plan && plan.storyTitle;
   if (draft && typeof draft.content === "string" && title) CHAPTER_DRAFTS.put(CP.draftKey({ level, chapterIndex: chapterIndex || 0, storyTitle: title }), { draft });
 }
+// ---- Poems ----
+// A poem is written as a poem, not as a chapter: its length is counted in stanzas and lines (a story's word target
+// made the model pad, repeat itself and write a story cut into lines).
+// How many words the text of this category and level will have (time estimates and the pace limit).
+function textWords(catId, level) {
+  return catId === "poetry" ? poemSpec(level).stanzas * 4 * 7 : getLevelInfo(level).wordsPerChapter;
+}
+function poemSpec(level) {
+  const pl = pacingLevel(level);
+  if (pl <= 3) return { stanzas: 3, words: "3 to 7", maxWords: 8, scheme: "AABB" };
+  if (pl <= 7) return { stanzas: 4, words: "4 to 8", maxWords: 10, scheme: "AABB or ABCB" };
+  if (pl <= 12) return { stanzas: 4, words: "5 to 9", maxWords: 11, scheme: "ABAB or ABCB" };
+  if (pl <= 20) return { stanzas: 5, words: "6 to 10", maxWords: 12, scheme: "ABAB" };
+  return { stanzas: 6, words: "6 to 11", maxWords: 13, scheme: "ABAB" };
+}
+
+// The poetic tools a reader has met by this level (pacing level, same steps as the app's poetry rules).
+const POEM_DEVICES = [
+  [2, "end rhyme"], [4, "a steady rhythm"], [6, "couplets"], [7, "a simile (like / as ... as)"], [8, "one refrain line that returns"],
+  [9, "alliteration"], [12, "a metaphor"], [13, "personification"], [14, "onomatopoeia"], [17, "a regular meter"], [18, "iambic rhythm"],
+  [20, "enjambment (a sentence running over the line end)"], [21, "assonance and consonance"], [22, "vivid sensory imagery"],
+  [30, "a symbol"], [31, "an extended metaphor"], [32, "a volta (a clear turn near the end)"],
+];
+function poemDevicesLine(level) {
+  const pl = Math.floor(pacingLevel(level));
+  const known = POEM_DEVICES.filter((d) => d[0] <= pl).map((d) => d[1]);
+  if (!known.length) return "Poetic tools: simple end rhyme and a steady rhythm.";
+  const newest = known[known.length - 1];
+  return `Poetic tools the reader knows: ${known.slice(-6).join(", ")}. Use them naturally, and use ${newest} clearly at least once.`;
+}
+
+// A rough "do these two words rhyme" key: the last vowel sound and what follows it.
+function poemRhymeKey(word) {
+  let w = String(word || "").toLowerCase().replace(/[^a-z]/g, "");
+  if (!w) return "";
+  w = w.replace(/igh/g, "ie").replace(/([^aeiou])y$/, "$1ie");
+  if (/[aeiouy].*[^aeiouy]e$/.test(w)) w = w.slice(0, -1) + "_";
+  const m = w.match(/[aeiouy]+[^aeiouy]*_?$/);
+  return m ? m[0] : w;
+}
+
+function poemStanzas(content) {
+  return String(content || "").trim().split(/\n\s*\n/).map((s) => s.split("\n").map((l) => l.trim()).filter(Boolean)).filter((s) => s.length);
+}
+
+// Free local repair of what a model sometimes adds: markup, Hebrew lines, stanza numbers, a repeated title, a stanza
+// written twice and a cut-off last line. Asking the model again would cost the reader's quota.
+function poemTidy(content, title) {
+  const name = String(title || "").trim().toLowerCase();
+  const lines = String(content || "").replace(/```[a-z]*/gi, "").replace(/<\/?[a-z][^>]*>/gi, "").replace(/\\n/g, "\n").replace(/\r/g, "")
+    .split("\n").map((l) => l.replace(/[*_#]+/g, "").trim())
+    .filter((l) => !/[\u0590-\u05FF]/.test(l) && !/^(stanza|verse|part)\s*[0-9ivx]*[:.]?$/i.test(l) && !/^([0-9]+|[IVX]+)[.)]?$/.test(l));
+  while (lines.length && (!lines[0] || lines[0].toLowerCase() === name)) lines.shift();
+  const seen = new Set();
+  let text = lines.join("\n").split(/\n\s*\n/).map((s) => s.trim()).filter((s) => {
+    const k = s.toLowerCase().replace(/[^a-z]+/g, " ").trim();
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).join("\n\n");
+  // a last line without end punctuation is either cut off (dropped) or only missing its full stop
+  if (text && !/[.!?…"”’)]$/.test(text)) {
+    if (/(,|\b(?:a|an|the|and|or|but|then|of|to|in|on|at|with|for|from|by|as|that|his|her|their|my|your|our))$/i.test(text)) text = text.slice(0, text.lastIndexOf("\n")).trim();
+    else text += ".";
+  }
+  return text;
+}
+
+// Free local check. "" = a sound poem. soft = worth another try, but the poem can still be shown.
+function poemProblem(content, spec) {
+  const hard = (reason) => ({ reason, soft: false });
+  const soft = (reason) => ({ reason, soft: true });
+  const text = String(content || "").trim();
+  if (!text) return hard("the poem is empty");
+  if (/[\u0590-\u05FF]/.test(text)) return hard("it contains Hebrew letters");
+  if (/<\/?[a-z][^>]*>|```|\\n|"\s*:\s*"/i.test(text)) return hard("it contains markup or leaked JSON");
+  const stanzas = poemStanzas(text);
+  const lines = stanzas.flat();
+  const want = spec.stanzas * 4;
+  if (lines.length < Math.max(8, want - 4)) return hard(`it has only ${lines.length} lines: write ${spec.stanzas} stanzas of 4 lines`);
+  if (lines.length > want + 8) return hard(`it has ${lines.length} lines: write only ${spec.stanzas} stanzas of 4 lines`);
+  const wordsIn = (l) => (l.match(/[A-Za-z][A-Za-z'’-]*/g) || []);
+  const total = lines.reduce((n, l) => n + wordsIn(l).length, 0);
+  if (total / lines.length > spec.maxWords || lines.some((l) => wordsIn(l).length > spec.maxWords + 5)) return hard("the lines are too long, it reads like prose");
+  if (stanzas.length < 2 || stanzas.some((s) => s.length > 8)) return hard("it is not divided into stanzas of 4 lines with a blank line between them");
+  const seen = new Map();
+  lines.forEach((l) => {
+    const k = l.toLowerCase().replace(/[^a-z]+/g, " ").trim();
+    seen.set(k, (seen.get(k) || 0) + 1);
+  });
+  const repeated = [...seen.values()].filter((n) => n > 1);
+  if (repeated.length > 2 || repeated.some((n) => n > stanzas.length)) return hard("lines are repeated again and again: only one refrain line may return");
+  const starts = new Map();
+  lines.forEach((l) => {
+    const k = (wordsIn(l)[0] || "").toLowerCase();
+    starts.set(k, (starts.get(k) || 0) + 1);
+  });
+  const common = [...starts.entries()].sort((a, b) => b[1] - a[1])[0];
+  // "the", "a", "and" and "I" open many good lines; any other word that opens a third of them is a pattern
+  if (common && !["the", "a", "and", "i"].includes(common[0]) && common[1] > Math.max(4, Math.ceil(lines.length * 0.3))) return soft(`too many lines begin with "${common[0]}"`);
+  let rhymed = 0;
+  stanzas.forEach((s) => {
+    const last = s.map((l) => (wordsIn(l).pop() || "").toLowerCase());
+    const pair = last.some((a, i) => last.slice(i + 1, i + 3).some((b) => a !== b && (poemRhymeKey(a) === poemRhymeKey(b) || poemRhymeKey(a).slice(-2) === poemRhymeKey(b).slice(-2))));
+    if (pair) rhymed++;
+  });
+  if (rhymed * 2 < stanzas.length) return soft(`the lines do not rhyme: every stanza must follow the ${spec.scheme} rhyme scheme`);
+  return null;
+}
+
+async function writePoem({ category, level, isFirst, chapterIndex, totalChapters, storyTitle, subtopic, avoidTopics, forcedQuery, outlineEntry, onRateLimitWait, onQuotaWait }) {
+  const info = getLevelInfo(level);
+  const spec = poemSpec(level);
+  const system =
+    "You are a published English poet who writes for learners of English (Hebrew speakers). You write real poems, never a story or ordinary prose cut into lines. Output ONLY valid JSON, no markdown. Inside \"content\" use plain text: one verse line per line, one blank line between stanzas, no title, no stanza numbers, no notes. Never copy a line from any existing work: every word is your own.";
+  const rules = `THE RULES OF THE POEM (all of them):
+1. FORM: ${spec.stanzas} stanzas of exactly 4 lines. Each line has ${spec.words} words.
+2. RHYME: ${spec.scheme}, the same in every stanza. Rhyme words truly rhyme by SOUND, a word never rhymes with itself, and sense is never bent for a rhyme.
+3. RHYTHM: matching lines have the same number of strong beats (syllable counts within 2 of each other). Read aloud, it sings.
+4. UNITY: one theme and one speaker. The first stanza opens a picture, each middle stanza takes it further in a new way, the last stanza turns or resolves it and ends on a memorable line.
+5. POETRY: concrete images of what can be seen, heard and felt; show instead of explaining; at least one fresh comparison. No plot summary, no dialogue, no moral lecture.
+6. NO PADDING: every line adds something new. Only one refrain line may return (optional). Do not start more than two lines of a stanza with the same word.
+7. ENGLISH: natural, correct, meaningful sentences with normal punctuation; no broken grammar or strange word order.
+${poemDevicesLine(level)}
+Difficulty level ${level} (CEFR ${info.band}). Vocabulary: ${info.vocab}
+Grammar: the following was written for stories. For this poem it is only the CEILING of what you may use; use the newest structure once or twice only where it sounds natural, and never let a grammar example shape the poem. ${info.tense}`;
+  const about = isFirst && forcedQuery
+    ? `The reader asked for (may be Hebrew or English): "${forcedQuery}". Find the real poem, work or topic they mean and write your OWN new poem inspired by its theme.`
+    : isFirst
+    ? `Topic domain: ${category.topicPrompt}. Avoid these already used subjects: ${(avoidTopics || []).length ? avoidTopics.join(", ") : "none"}. Choose one concrete subject, inspired by a real, verifiable poem or poet (for attribution only).`
+    : !(totalChapters > 1)
+    ? `Write the poem titled "${(outlineEntry && outlineEntry.title) || storyTitle}". Its subject: ${subtopic || storyTitle}${outlineEntry && outlineEntry.summary ? ` — ${outlineEntry.summary}` : ""}.`
+    : `This is poem ${chapterIndex + 1} of ${totalChapters} in the collection "${storyTitle}" (${subtopic || ""}). Its title: "${(outlineEntry && outlineEntry.title) || storyTitle}"${outlineEntry && outlineEntry.summary ? ` — ${outlineEntry.summary}` : ""}.`;
+  const outlineSpec = isFirst && totalChapters > 1
+    ? `,"outline":[{"title":"poem title","summary":"5-8 word subject"}, ... exactly ${totalChapters} entries, entry 1 is this poem]`
+    : "";
+  const shape = isFirst
+    ? `{"subtopic":"short subject label","sourceAuthor":"real poet's full name","sourceWork":"real poem or work title","storyTitle":"English poem title","tagline":"one short English tagline","chapterTitle":"same as the poem title","content":"the poem","imagePrompt":"a 2-4 sentence illustration brief for one scene of this poem"${outlineSpec}}`
+    : `{"chapterTitle":"poem title","content":"the poem","imagePrompt":"a 2-4 sentence illustration brief for one scene of this poem"}`;
+  const user = `${about}\n${rules}\nWrite in English only. Return ONLY this JSON shape:\n${shape}`;
+  const maxTokens = Math.min(4000, 900 + spec.stanzas * 4 * spec.maxWords * 2 + (outlineSpec ? totalChapters * 40 : 0));
+
+  let rejected = "";
+  let fallback = null;
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(qualityRetryDelayMs(attempt));
+    let parsed;
+    try {
+      const note = rejected ? `\nYOUR PREVIOUS POEM WAS REJECTED: ${rejected}. Write a completely new poem that fixes this.` : "";
+      parsed = parseChapterJson(await callClaude(system, user + note, maxTokens, onRateLimitWait, onQuotaWait));
+    } catch (e) {
+      lastError = e;
+      if (e instanceof MissingApiKeyError || (e && e.permanent)) throw e;
+      continue;
+    }
+    if (looksLikeBrokenGeneration(parsed.content)) {
+      lastError = new Error("המודל החזיר טקסט לא תקין במקום שיר.");
+      continue;
+    }
+    parsed.content = poemTidy(parsed.content, parsed.storyTitle || parsed.chapterTitle);
+    const problem = poemProblem(parsed.content, spec);
+    if (!problem) return parsed;
+    if (problem.soft) fallback = parsed;
+    rejected = problem.reason;
+    lastError = new Error("השיר לא עמד בכללי כתיבת השירים (" + problem.reason + ") — מנסים שוב.");
+  }
+  if (fallback) return fallback;
+  throw lastError || new Error("יצירת השיר נכשלה — נסו שוב.");
+}
+
+
 async function generateChapter({ category, level, isFirst, chapterIndex, totalChapters, storyTitle, subtopic, previousExcerpt, avoidTopics, forcedQuery, outlineEntry, fullOutline, bible, storySoFar, onRateLimitWait, onQuotaWait, checkpoint }) {
+  // poems have their own writer: stanzas, rhyme and rhythm instead of a word target
+  if (category.id === "poetry") {
+    return writePoem({ category, level, isFirst, chapterIndex, totalChapters, storyTitle, subtopic, avoidTopics, forcedQuery, outlineEntry, onRateLimitWait, onQuotaWait });
+  }
   const info = getLevelInfo(level);
   let system =
     "You write graded English reading material for Hebrew-speaking ESL learners. Inside the JSON \"content\" string use PLAIN TEXT ONLY: separate paragraphs with a blank line (two newline characters) and NEVER output HTML or markup tags such as <p>, </p>, <br>, <em> or <strong>. You strictly follow the requested difficulty level and word count. You NEVER copy sentences or passages from any existing published work — every retelling is written entirely in your own original words, only inspired by the named work's plot, characters or theme. When asked to name a real author/book, you ONLY ever name a real, verifiable, existing author and work — never invent one. Output ONLY valid JSON, no markdown fences, no commentary before or after.";
@@ -26016,11 +26192,11 @@ function App() {
       if (now - (bgNoticeAtRef.current[stage] || 0) < quiet) return;
       bgNoticeAtRef.current[stage] = now;
       let reason = String(text).replace(/^שליח[^:]*:\s*/, "").slice(0, 160);
-      if (isConnectionError({ message: reason })) reason = "השרת לא זמין כרגע";
+      if (isConnectionError({ message: reason }) || /השרת לא ענה|השרת עדיין מתעורר/.test(reason)) reason = "השרת לא זמין כרגע";
       const lead = stage === "stopped"
         ? "היצירה בשרת נעצרה (" + reason + "). ממשיכים אותה בתוך האפליקציה מהמקום שנעצרה"
-        : "היצירה ברקע בשרת לא התחילה (" + reason + "), לכן היא נכתבת בתוך האפליקציה";
-      setTimeout(() => setErrorMsg(lead + ": צריך להשאיר אותה פתוחה, ולא תגיע התראה כשזה מוכן. פרטים: הגדרות ← בדיקת מערכת."), 1500);
+        : "היצירה ברקע לא התחילה (" + reason + "), לכן היא נכתבת בתוך האפליקציה";
+      setTimeout(() => setBgNotice(lead + ". השאירו אותה פתוחה עד שזה מוכן."), 1500);
     };
     window.addEventListener("bg-fallback", onFallback);
     return () => window.removeEventListener("bg-fallback", onFallback);
@@ -26302,6 +26478,8 @@ function App() {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [view, activeStoryId, activeChapterIndex]);
   const [errorMsg, setErrorMsg] = useState(null);
+  // Not an error: the book is still being written, just inside the app instead of on the server.
+  const [bgNotice, setBgNotice] = useState(null);
   const [paceWaitUntil, setPaceWaitUntil] = useState(null); // timestamp → shows PaceWaitDialog
   const [showConcurrentDialog, setShowConcurrentDialog] = useState(false); // MAX_CONCURRENT_JOBS reached
   const [popup, setPopup] = useState(null);
@@ -27074,7 +27252,7 @@ function App() {
     const itemLabel = category.itemLabel || "סיפור";
     if (blockedByConcurrencyLimit(itemLabel)) return;
     const info = getLevelInfo(level);
-    const paceBlock = getGenerationPaceBlock(info.wordsPerChapter);
+    const paceBlock = getGenerationPaceBlock(textWords(catId, level));
     if (paceBlock) {
       setPaceWaitUntil(Date.now() + paceBlock.waitMs);
       return;
@@ -27086,7 +27264,7 @@ function App() {
     // the level's usual chapter-count formula would otherwise give.
     const totalChapters = catId === "poetry" || catId === "articles" ? 1 : info.chapters;
     setLoadingContext(jobId, { category: { name: category.name, color: category.color, itemLabel }, level });
-    setLoadingNote(jobId, null, estimateOutlineSeconds(totalChapters) + estimateChapterSeconds(info.wordsPerChapter));
+    setLoadingNote(jobId, null, estimateOutlineSeconds(totalChapters) + estimateChapterSeconds(textWords(catId, level)));
     let createdShellId = null;
     let paidPlan = null;
     try {
@@ -28250,7 +28428,7 @@ function App() {
     // isImported branch), so they never draw from the generation-pace
     // budget — only real AI-written chapters do.
     if (!story.isImported) {
-      const paceBlock = getGenerationPaceBlock(getLevelInfo(story.level).wordsPerChapter);
+      const paceBlock = getGenerationPaceBlock(textWords(story.categoryId, story.level));
       if (paceBlock) {
         setPaceWaitUntil(Date.now() + paceBlock.waitMs);
         return;
@@ -28377,7 +28555,7 @@ function App() {
       totalChapters: story.totalChapters > 1 ? story.totalChapters : null,
       chapterTitle: outlineEntry && story.totalChapters > 1 ? outlineEntry.title : null,
     });
-    setLoadingNote(jobId, null, estimateChapterSeconds(getLevelInfo(story.level).wordsPerChapter));
+    setLoadingNote(jobId, null, estimateChapterSeconds(textWords(story.categoryId, story.level)));
     setLoadingTarget(jobId, { storyId, chapterIndex: targetIndex });
     try {
       const prevChapter = chapterAt(story, targetIndex - 1);
@@ -29980,6 +30158,12 @@ function App() {
             >
               ✕
             </span>
+          </div>
+        )}
+        {bgNotice && (
+          <div style={{ background: "#C08A3E12", border: "1px solid #C08A3E30", color: "#8a5a1e", borderRadius: 10, padding: "10px 14px", fontSize: 12.5, marginBottom: 16, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
+            <span style={{ lineHeight: 1.5 }}>{bgNotice}</span>
+            <span onClick={() => setBgNotice(null)} style={{ cursor: "pointer", flexShrink: 0, opacity: 0.7, fontWeight: 700 }}>✕</span>
           </div>
         )}
         {view === "home" && (
@@ -32884,7 +33068,7 @@ function SearchView({ onSearch, onOpenVideoImport, onOpenPdfImport, onOpenComicP
       h(
         "div",
         { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } },
-        stat(_isPoem ? "אורך השיר" : "אורך המאמר", `כ-${info.wordsPerChapter.toLocaleString("he")} מילים`, true, true),
+        stat(_isPoem ? "אורך השיר" : "אורך המאמר", _isPoem ? `כ-${poemSpec(level).stanzas * 4} שורות` : `כ-${info.wordsPerChapter.toLocaleString("he")} מילים`, true, true),
         stat("אוצר מילים", `כ-${_vocab.toLocaleString("he")} מילים נפוצות`),
         _isPoem
           ? stat("אמצעים פואטיים", `${getCumulativePoetry(level).length} בשימוש`)
@@ -37057,7 +37241,7 @@ function useLoadingSubtitle(startedAt, itemLabel) {
   const elapsed = (now - startedAt) / 1000;
   if (elapsed < 6) return "מתכננים את התוכן…";
   if (elapsed < 18) return `כותבים את ${the}, שורה אחר שורה…`;
-  if (elapsed < 32) return `${the} ארוך ולוקח קצת זמן — רוצים שהוא יצא טוב…`;
+  if (elapsed < 32) return `${the} עוד בהכנה — רוצים שהתוצאה תהיה טובה…`;
   return "כמעט מוכן…";
 }
 
@@ -40468,7 +40652,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
           {!isSearchStory && hasNextLevelStory && (
             <SecondaryButton onClick={onGoToNextLevel} title={story.categoryId === "articles" ? "עבור למאמר הבא" : "עבור לסיפור ברמה הבאה"} style={toolbarBtnStyle}>
               <AppIcon name="ChevronLeft" size={12} style={{ flexShrink: 0 }} />
-              <span style={toolbarLabelStyle}>{story.categoryId === "articles" ? "מאמר הבא" : "סיפור הבא"}</span>
+              <span style={toolbarLabelStyle}>{story.categoryId === "articles" ? "מאמר הבא" : story.categoryId === "poetry" ? "שיר הבא" : "סיפור הבא"}</span>
             </SecondaryButton>
           )}
           {resumeTarget && (
@@ -40493,7 +40677,7 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
           )}
           <SecondaryButton onClick={() => setShowGrammar(true)} style={toolbarBtnStyle}>
             <AppIcon name="GraduationCap" size={12} style={{ flexShrink: 0 }} />
-            <span style={toolbarLabelStyle}>{isPoetry ? "חוקי דקדוק בשיר זה" : "חוקי דקדוק בסיפור זה"}</span>
+            <span style={toolbarLabelStyle}>חוקי דקדוק</span>
           </SecondaryButton>
           {story.categoryId === "poetry" && (
             <SecondaryButton onClick={() => setShowPoetryGrammar(true)} style={toolbarBtnStyle}>
@@ -40519,8 +40703,8 @@ function StoryView({ story, category, chapterIndex, setChapterIndex, onSelectCha
             )}
           </div>
           {!isSearchStory && hasPreviousLevelStory && (
-            <SecondaryButton onClick={onGoToPreviousLevel} title={story.categoryId === "articles" ? "עבור למאמר הקודם" : "עבור לסיפור ברמה הקודמת"} style={toolbarBtnStyle}>
-              <span style={toolbarLabelStyle}>{story.categoryId === "articles" ? "מאמר קודם" : "סיפור קודם"}</span>
+            <SecondaryButton onClick={onGoToPreviousLevel} title={story.categoryId === "articles" ? "עבור למאמר הקודם" : story.categoryId === "poetry" ? "עבור לשיר ברמה הקודמת" : "עבור לסיפור ברמה הקודמת"} style={toolbarBtnStyle}>
+              <span style={toolbarLabelStyle}>{story.categoryId === "articles" ? "מאמר קודם" : story.categoryId === "poetry" ? "שיר קודם" : "סיפור קודם"}</span>
               <AppIcon name="ChevronRight" size={12} style={{ flexShrink: 0 }} />
             </SecondaryButton>
           )}
