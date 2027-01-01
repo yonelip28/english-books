@@ -9427,13 +9427,42 @@ function AppIcon({ name, size = 16, color, className = "" }) {
 // cumulative, so difficulty rises gradually and precisely.
 // ---------------------------------------------------------------------------
 
+// Language and writing basics from the reader's English course. Reference only: they have no level number, so they
+// do not move the reader's levels or saved texts.
+const LANGUAGE_BASICS = [
+  { kind: "basics", level: 0, category: "basics", title: "Parts of speech", heTitle: "חלקי הדיבר", heDesc: "איזה תפקיד יש לכל מילה במשפט.",
+    structure: "Noun — שם עצם (מה? מי?): scientist, degree, college.\nVerb — פועל (מה עושים?): join, publish, become.\nAdjective — שם תואר (איזה? איזו?): excellent, senior.\nAdverb — תואר הפועל (איך?): currently, quickly.\nPreposition — מילת יחס: in, on, of, with.\nPronoun — מילת גוף: I, you, he, she, it, we, they.",
+    usage: "כדי לבחור את צורת המילה הנכונה: education (שם עצם) לעומת educational (שם תואר) — the importance of education.",
+    examples: ["The senior lecturer currently teaches in a large college."] },
+  { kind: "basics", level: 0, category: "basics", title: "Sentence structure, word order and punctuation", heTitle: "מבנה המשפט, סדר המילים ופיסוק", heDesc: "מה חייב להיות בכל משפט ובאיזה סדר.",
+    structure: "בכל משפט יש נושא ופועל. הסדר הרגיל: נושא + פועל + מושא או השלמה + תואר פועל: The team checked the data carefully.\nשני סוגי פעלים: to be, ופעלים של פעולה או מצב (Dan is a nurse. / Dan works here.).\nאות גדולה בתחילת משפט, בשמות, במקומות, בשפות, בימים ובחודשים. נקודה בסוף המשפט.\nאחרי מילת זמן או קישור שפותחת משפט בא פסיק: Nowadays, students work online.\nשייכות: Dana's teachers (יחיד), my parents' house (רבים).\nבמשימות כתיבה ושיחה עונים במשפטים שלמים.",
+    usage: "בכל כתיבה ודיבור. טעות נפוצה לדוברי עברית: להשמיט את am / is / are.",
+    examples: ["The new student works here.", "Today, the library is open."] },
+  { kind: "basics", level: 0, category: "basics", title: "Question words and question order", heTitle: "מילות שאלה וסדר המילים בשאלה", heDesc: "איך בונים שאלה ואיך עונים בקצרה.",
+    structure: "מילת שאלה + פועל עזר + נושא + פועל: Where does she live?\nWhat (מה), Where (איפה), When (מתי), Why (למה), Who (מי), Which (איזה), How (איך), How much / How many (כמה), How often (באיזו תדירות), How long (כמה זמן), What time, At what age.\nשאלת כן / לא מתחילה בפועל העזר, והתשובה הקצרה חוזרת עליו: Can we meet? Yes, we can.\nמילת יחס יכולה לבוא בסוף: Where are you from? What are you good at?\nהתאמה לתשובה: דבר → What, זמן → When, מקום → Where, משך → How long, סיבה (because) → Why.",
+    usage: "פועל העזר נקבע לפי הזמן: do / does, did, am / is / are, was / were, have / has, will.",
+    examples: ["How long have you lived here?", "At what age did you start?"] },
+  { kind: "basics", level: 0, category: "basics", title: "Dates, ordinal numbers and years", heTitle: "תאריכים, מספרים סודרים ושנים", heDesc: "איך כותבים ואומרים תאריך באנגלית (בריטית).",
+    structure: "הסדר: יום / חודש / שנה — 16/11/2026.\nאומרים: the sixteenth of November, twenty twenty-six, או November the sixteenth.\nמספרים סודרים: 1st, 2nd, 3rd, מ-4 ואילך th; וגם 21st, 22nd, 23rd, 31st. בכתיבה במילים: twenty-fifth.\nשנה נקראת בשני זוגות: twenty twenty-six.\nשמות חודשים וימים באות גדולה.",
+    usage: "שאלה: What is the date today? תשובה במשפט שלם.",
+    examples: ["Today is the first of January.", "She was born on the twenty-third of May."] },
+  { kind: "basics", level: 0, category: "basics", title: "Paragraph and opinion essay writing", heTitle: "כתיבת פסקה וחיבור דעה", heDesc: "מבנה הכתיבה וביטויים להבעת דעה.",
+    structure: "חיבור דעה (80-120 מילים), שלוש פסקאות:\nפתיחה (1-2 משפטים): מציגים את הנושא ואומרים את הדעה בבירור.\nגוף: לפחות שני נימוקים, כל אחד עם הסבר ודוגמה.\nסיום (1-2 משפטים): מסכמים וחוזרים על הדעה במילים אחרות.\nמשלבים 3-4 מילות קישור, וכל משפט תומך בדעה.\nדעה: I think that… / In my opinion, … / In my view, … / I believe that…\nהסכמה: I agree. I disagree. I support… I oppose… · הסבר: I think so because… For example, …\nתיאור עצמי (120-150 מילים): עליי, הלימודים, החוויה בלימודים, מטרות לעתיד.",
+    usage: "משפט נושא, פרטים תומכים ומשפט מסכם. במקום רצף משפטים קצרים מחברים רעיונות.",
+    examples: ["In my opinion, online courses are useful because students can study at home."] },
+  { kind: "basics", level: 0, category: "basics", title: "Common mistakes and confusing words", heTitle: "מילים מבלבלות וטעויות נפוצות", heDesc: "זוגות שנוטים להתבלבל בהם.",
+    structure: "effect (שם עצם: השפעה) / affect (פועל: להשפיע).\nlecturer (מרצה) / lecture (הרצאה).\nstudy (לומדים, מתאמנים בחומר) / learn (רוכשים ידע או מיומנות).\nplan (לתכנן) / plain (פשוט, חלק).\ndifficulty (קושי, שם עצם) / difficult (קשה, שם תואר).\ngive someone something (בלי to): It gives students a chance.\nmarried to (ולא married with).\nour לפני שם עצם, us אחרי פועל.\nchild → children (בלי s).",
+    usage: "כדאי לבדוק אותן לפני שמגישים טקסט.",
+    examples: ["Noise affects my sleep.", "The effect was clear."] },
+];
+
 const GRAMMAR_CURRICULUM = [
   { level: 1, legacy: 1, category: "present", title: "Present Simple (affirmative) + verb 'to be'", heTitle: "הווה פשוט (חיובי) + הפועל to be", heDesc: "משפטים בסיסיים בהווה: עובדות ותיאורים קבועים.",
-    structure: "הווה פשוט (פועל רגיל):\nI / you / we / they + פועל בסיסי: I work, you work, we work, they work.\nhe / she / it (וגם שם ביחיד: Dan, the dog) + פועל + s: he works, she likes, it runs.\n\nכללי הוספת s / es בגוף שלישי יחיד:\n• רוב הפעלים: + s (work → works, play → plays).\n• פועל שמסתיים ב-s, sh, ch, x, z, o: + es (pass → passes, wash → washes, watch → watches, fix → fixes, go → goes, do → does).\n• פועל שמסתיים בעיצור + y: מחליפים y ב-ies (study → studies, try → tries).\n• פועל שמסתיים בתנועה + y: רק + s (play → plays, enjoy → enjoys).\n• חריג: have → has.\n\nהפועל to be (לא מקבל s / es — יש לו צורות משלו):\nI am | you / we / they are | he / she / it is.",
+    structure: "הווה פשוט (פועל רגיל):\nI / you / we / they + פועל בסיסי: I work, you work, we work, they work.\nhe / she / it (וגם שם ביחיד: Dan, the dog) + פועל + s: he works, she likes, it runs.\n\nכללי הוספת s / es בגוף שלישי יחיד:\n• רוב הפעלים: + s (work → works, play → plays).\n• פועל שמסתיים ב-s, sh, ch, x, z, o: + es (pass → passes, wash → washes, watch → watches, fix → fixes, go → goes, do → does).\n• פועל שמסתיים בעיצור + y: מחליפים y ב-ies (study → studies, try → tries).\n• פועל שמסתיים בתנועה + y: רק + s (play → plays, enjoy → enjoys).\n• חריג: have → has.\n\nהפועל to be (לא מקבל s / es — יש לו צורות משלו):\nI am | you / we / they are | he / she / it is.\n\nשימושים נוספים: שגרה ותדירות (How often…?), לוחות זמנים ושעות פתיחה (The shop opens at 8.), עבודה או מצב קבועים (He drives a bus — נכון גם כשהוא ישן עכשיו), ופעלים שהאמירה שלהם היא המעשה: I promise / suggest / apologise / advise / insist / agree / refuse / recommend.\nביטויי זמן: usually, very often, every morning, at weekends, two or three times a year.\nטעויות נפוצות: לא משמיטים את to be (Dan is 20, ולא Dan 20) · לא מוסיפים am / is / are לפני פועל רגיל (He always goes, ולא He is always goes) · nobody, everyone ושם פעולה עם ing הם יחיד (Nobody knows. Writing reports is hard.) · אחרי נושא ברבים אין s (Students choose).",
     usage: "עובדות כלליות, אמיתות קבועות, הרגלים ותיאורי מצב שאינם משתנים.",
     examples: ["I am happy.", "She likes cats.", "They live in London.", "He works in a big office."] },
   { level: 2, legacy: 2, category: "present", title: "Present Simple — negative & questions", heTitle: "הווה פשוט — שלילה ושאלות", heDesc: "בניית שלילה ושאלה בעזרת do / does.",
-    structure: "העוזר: do / does (does רק לגוף שלישי יחיד).\nI / you / we / they (ושם ברבים) → do (do not = don't).\nhe / she / it (ושם ביחיד) → does (does not = doesn't).\n\nשלילה: נושא + do/does + not + פועל בסיסי.\nI don't like tea. / She doesn't like tea.\n\nשאלה: Do/Does + נושא + פועל בסיסי + ?\nDo you play? / Does he play?\n\nשים לב: אחרי does הפועל חוזר לצורת הבסיס — בלי s ובלי es!\nShe doesn't work ✓ — She doesn't works ✗ | Does he go? ✓ — Does he goes? ✗\n\nתשובה קצרה: Yes, I do. / No, she doesn't.\n\nהפועל to be לא משתמש ב-do / does: I'm not, he isn't, they aren't. Am I…? Is he…? Are they…?",
+    structure: "העוזר: do / does (does רק לגוף שלישי יחיד).\nI / you / we / they (ושם ברבים) → do (do not = don't).\nhe / she / it (ושם ביחיד) → does (does not = doesn't).\n\nשלילה: נושא + do/does + not + פועל בסיסי.\nI don't like tea. / She doesn't like tea.\n\nשאלה: Do/Does + נושא + פועל בסיסי + ?\nDo you play? / Does he play?\n\nשים לב: אחרי does הפועל חוזר לצורת הבסיס — בלי s ובלי es!\nShe doesn't work ✓ — She doesn't works ✗ | Does he go? ✓ — Does he goes? ✗\n\nתשובה קצרה: Yes, I do. / No, she doesn't.\n\nהפועל to be לא משתמש ב-do / does: I'm not, he isn't, they aren't. Am I…? Is he…? Are they…?\n\nשאלה עם מילת שאלה: מילת שאלה + do / does + נושא + פועל בסיסי: Where does she live? What does this word mean? (ולא What means this word?)\nWhat do you do? = במה אתה עובד? כאן do הוא גם הפועל הראשי: He doesn't do anything.\nתשובה קצרה עם to be: Yes, I am. / No, he isn't.\nalways / usually בשאלה באים אחרי הנושא: Does he always work late?",
     usage: "מבטלים משפט חיובי בהווה, או שואלים שאלה בהווה.",
     examples: ["I do not like coffee.", "She doesn't work on Sundays.", "Do you like tea?", "Does he play the guitar?"] },
   { level: 3, legacy: null, id: "imperatives", category: "other", title: "Imperatives & commands", heTitle: "ציווי ופקודות", heDesc: "מתן הוראות, בקשות ואזהרות ישירות.",
@@ -9455,24 +9484,25 @@ const GRAMMAR_CURRICULUM = [
     usage: "a/an כשמזכירים דבר בפעם הראשונה או בלי הגדרה; the כשברור על איזה דבר מדובר או כשהוא יחיד; בלי תווית בכלליות ובשמות מיוחדים.",
     examples: ["I have a cat.", "She eats an apple.", "The sun is hot.", "I like music.", "We go to school by bus."],
     genHint: "Use a / an / the correctly, and naturally leave out the article with general plurals, uncountable nouns, names and fixed phrases (go to school, by bus)." },
-  { level: 7, legacy: 4, category: "other", title: "Basic prepositions (in, on, at)", heTitle: "מילות יחס בסיסיות", heDesc: "תיאור מיקום בעזרת in / on / at.",
-    structure: "in = בתוך מקום גדול או סגור (עיר, מדינה, חדר). on = על משטח (שולחן, קיר, רצפה). at = נקודה מדויקת (תחנה, בית ספר, כתובת).",
-    usage: "תיאור מיקום של דבר או פעולה.",
-    examples: ["The books are on the table.", "There are apples in the basket.", "We meet at the station.", "She lives in London."] },
+  { level: 7, legacy: 4, category: "other", title: "Basic prepositions (in, on, at)", heTitle: "מילות יחס בסיסיות (מקום וזמן)", heDesc: "תיאור מקום וזמן בעזרת in / on / at.",
+    structure: "in = בתוך מקום גדול או סגור (עיר, מדינה, חדר). on = על משטח (שולחן, קיר, רצפה). at = נקודה מדויקת (תחנה, בית ספר, כתובת).\n\nזמן:\nat — שעה ונקודת זמן: at eight o'clock, at noon, at midnight, at night, at the weekend (בריטי), at Christmas, at the end of the week, at the moment.\non — ימים ותאריכים: on Monday, on 25 April, on New Year's Day, וגם יום עם חלק ביום: on Friday evening.\nin — תקופות ארוכות: in April, in 2013, in summer, in the nineteenth century, וגם in the morning / afternoon / evening.\nשימו לב: at night · on Sunday evening (ולא in) · at three o'clock in the morning.\nעוד ביטויים: at the age of 14, during the lesson, by that time.",
+    usage: "תיאור מקום של דבר או פעולה, וזמן שבו משהו קורה.",
+    examples: ["The books are on the table.", "There are apples in the basket.", "We meet at the station.", "She lives in London.", "The class starts at nine.", "We met on Friday evening.", "She was born in April."],
+    law: "time: 'at' + clock time / night, 'on' + day or date (on Friday evening), 'in' + month, year, season, morning" },
   { level: 8, legacy: 5, category: "other", title: "Countable vs. Uncountable nouns", heTitle: "שמות עצם ספירים ובלתי-ספירים", heDesc: "הבחנה בין דברים שאפשר לספור לבין דברים שלא.",
     structure: "ספירים (countable): יש להם צורת יחיד ורבים, אפשר לספור אותם (a book, two books). בלתי-ספירים (uncountable): אין להם רבים, ולא סופרים אותם ישירות (water, information, advice, money) — לא אומרים 'a water' או 'waters'. עם ספירים משתמשים ב-a/an, many, few. עם בלתי-ספירים משתמשים ב-some, much, little.",
     usage: "הבחירה בין a/an, some, much/many ובניית הרבים תלויה בשאלה אם שם העצם ספיר או בלתי-ספיר.",
     examples: ["I have a book.", "I need some water.", "How much money do you have?", "How many books do you have?"] },
   { level: 9, legacy: 6, category: "past", title: "Simple Past — regular verbs", heTitle: "עבר פשוט — פעלים רגילים", heDesc: "הוספת ed- לתיאור פעולות שהסתיימו.",
-    structure: "נושא + פועל + ed- (אותה צורה לכל הגופים). שלילה: did not + פועל בסיסי. שאלה: Did + נושא + פועל בסיסי?",
+    structure: "נושא + פועל + ed- (אותה צורה לכל הגופים). שלילה: did not + פועל בסיסי. שאלה: Did + נושא + פועל בסיסי?\n\nשימושים: פעולה שהסתיימה, פעולות בזו אחר זו (He came in, sat down and opened the book.), והרגל או תקופה בעבר (She lived there from 1990 to 1995.).\nביטויי זמן: yesterday, last night / week / year, two days ago, in 1870, from 2019 to 2022, when I was young, this morning (אם כבר נגמר).\nכללי הכתיב של ed- זהים לכללים של V3 (ראו בינוני עבר).",
     usage: "פעולה שהסתיימה בעבר, בזמן מסוים וידוע.",
     examples: ["She walked to school yesterday.", "They played football last week.", "I did not watch the movie.", "Did you finish your homework?"] },
   { level: 10, legacy: 7, category: "past", title: "Simple Past — irregular verbs", heTitle: "עבר פשוט — פעלים לא רגילים", heDesc: "צורות עבר לא סדירות שיש לשנן.",
-    structure: "פעלים רבים בעברית משתנים לגמרי בעבר ולא מקבלים ed- (go→went, see→saw, have→had) — יש לשנן כל צורה בנפרד.",
+    structure: "פעלים רבים בעברית משתנים לגמרי בעבר ולא מקבלים ed- (go→went, see→saw, have→had) — יש לשנן כל צורה בנפרד.\n\nפעלים נפוצים (בסיס → עבר): be → was / were, become → became, begin → began, break → broke, buy → bought, catch → caught, cost → cost, do → did, fall → fell, find → found, fly → flew, get → got, go → went, have → had, hit → hit, hurt → hurt, know → knew, leave → left, make → made, meet → met, ring → rang, see → saw, sell → sold, shut → shut, sit → sat, sleep → slept, spend → spent, take → took, teach → taught, throw → threw, write → wrote.",
     usage: "אותו שימוש כמו עבר רגיל — פעולה שהסתיימה — אבל עם פועל לא רגיל.",
     examples: ["He went to the store.", "They saw a bird.", "I ate breakfast at eight.", "She wrote a letter."] },
   { level: 11, legacy: null, id: "past-simple-neg-q", category: "past", title: "Past Simple — negative & questions (did / didn't)", heTitle: "עבר פשוט — שלילה ושאלות (did / didn't)", heDesc: "בניית שלילה ושאלה בעבר בעזרת did.",
-    structure: "העוזר did זהה לכל הגופים: I / you / he / she / it / we / they — did (בלי s).\nשלילה: נושא + did not (didn't) + פועל בסיסי (V1).\nשאלה: Did + נושא + פועל בסיסי (V1) + ?\nשים לב: אחרי did / didn't הפועל חוזר לצורת הבסיס — לא לצורת עבר!\nI didn't see him ✓ — I didn't saw him ✗ | Did she go? ✓ — Did she went? ✗\nעם מילת שאלה: What / Where / Why / When / How + did + נושא + V1: Why did they leave?\nתשובה קצרה: Yes, I did. / No, he didn't.\nהפועל to be בעבר לא משתמש ב-did: was (I / he / she / it), were (you / we / they):\nHe wasn't home. Were you tired? (wasn't = was not, weren't = were not)",
+    structure: "העוזר did זהה לכל הגופים: I / you / he / she / it / we / they — did (בלי s).\nשלילה: נושא + did not (didn't) + פועל בסיסי (V1).\nשאלה: Did + נושא + פועל בסיסי (V1) + ?\nשים לב: אחרי did / didn't הפועל חוזר לצורת הבסיס — לא לצורת עבר!\nI didn't see him ✓ — I didn't saw him ✗ | Did she go? ✓ — Did she went? ✗\nעם מילת שאלה: What / Where / Why / When / How + did + נושא + V1: Why did they leave?\nתשובה קצרה: Yes, I did. / No, he didn't.\nהפועל to be בעבר לא משתמש ב-did: was (I / he / she / it), were (you / we / they):\nHe wasn't home. Were you tired? (wasn't = was not, weren't = were not)\n\nכש-do הוא הפועל הראשי נשארים שניהם: What did you do? I didn't do anything.\nגיל נאמר עם be: How old was she when she moved?",
     usage: "מבטאים שמשהו לא קרה בעבר, או שואלים אם משהו קרה בעבר.",
     examples: ["I didn't see him.", "She did not go to school.", "Did you eat breakfast?", "Why did they leave?", "Was he at home?"],
     genHint: "Include did / didn't negatives and did-questions (with the verb in base form) in dialogue and narration." },
@@ -9481,10 +9511,11 @@ const GRAMMAR_CURRICULUM = [
     usage: "לומר שמשהו קיים או נמצא במקום מסוים, בלי להדגיש מי הבעלים.",
     examples: ["There is a cat on the roof.", "There are three dogs in the yard.", "Is there any milk?", "There aren't any tickets left."] },
   { level: 13, legacy: null, id: "adverbs-adjective-order", category: "other", title: "Adverbs & adjective order", heTitle: "תארי פועל וסדר התארים", heDesc: "יצירת תואר פועל, סוגיו ומיקומו, וסדר תארים לפני שם עצם.",
-    structure: "יצירת תואר פועל מתואר (adjective + ly):\n• רוב התארים: + ly (slow → slowly, quiet → quietly).\n• מסתיים ב-y: y → ily (happy → happily, easy → easily).\n• מסתיים ב-le: מחליפים e ב-y (gentle → gently, simple → simply).\n• מסתיים ב-ic: + ally (basic → basically). • מסתיים ב-ll: + y (full → fully).\n• חריג: good → well. ובלי שינוי: fast, hard, late, early (She runs fast. He works hard.)\n\nסוגים ומיקום במשפט:\n• אופן (איך?): slowly, well — אחרי הפועל או המושא: She speaks slowly.\n• תדירות (כמה פעמים?): always, usually, often, sometimes, never — לפני הפועל הראשי ואחרי am / is / are / was / were: He always walks. She is never late.\n• זמן (מתי?): now, today, yesterday, tomorrow — בסוף המשפט (או בתחילתו).\n• מקום (איפה?): here, there, outside — בסוף המשפט.\n\nסדר תארים לפני שם עצם (OSASCOMP):\nדעה (Opinion) → גודל (Size) → גיל (Age) → צורה (Shape) → צבע (Colour) → מוצא (Origin) → חומר (Material) → מטרה (Purpose) → שם עצם.\na lovely small old round red Italian wooden dining table.\nבפועל משתמשים בשניים-שלושה תארים לכל היותר, ואין פסיק בין תארים מסוגים שונים.",
+    structure: "יצירת תואר פועל מתואר (adjective + ly):\n• רוב התארים: + ly (slow → slowly, quiet → quietly).\n• מסתיים ב-y: y → ily (happy → happily, easy → easily).\n• מסתיים ב-le: מחליפים e ב-y (gentle → gently, simple → simply).\n• מסתיים ב-ic: + ally (basic → basically). • מסתיים ב-ll: + y (full → fully).\n• חריג: good → well. ובלי שינוי: fast, hard, late, early (She runs fast. He works hard.)\n\nסוגים ומיקום במשפט:\n• אופן (איך?): slowly, well — אחרי הפועל או המושא: She speaks slowly.\n• תדירות (כמה פעמים?): always, usually, often, sometimes, never — לפני הפועל הראשי ואחרי am / is / are / was / were: He always walks. She is never late.\n• זמן (מתי?): now, today, yesterday, tomorrow — בסוף המשפט (או בתחילתו).\n• מקום (איפה?): here, there, outside — בסוף המשפט.\n\nסדר תארים לפני שם עצם (OSASCOMP):\nדעה (Opinion) → גודל (Size) → גיל (Age) → צורה (Shape) → צבע (Colour) → מוצא (Origin) → חומר (Material) → מטרה (Purpose) → שם עצם.\na lovely small old round red Italian wooden dining table.\nבפועל משתמשים בשניים-שלושה תארים לכל היותר, ואין פסיק בין תארים מסוגים שונים.\n\nביטויי תדירות ארוכים באים בסוף המשפט: every morning, once a year, at least once a year, two or three times a year, very often. שאלה: How often do you…?\nnever בא עם פועל חיובי (I never cook.), ו-not … very often בא כך: I don't cook very often.\nשם תואר או תואר פועל: אחרי am / is / are בא שם תואר (He is extremely happy.), וליד פועל רגיל תואר פועל (She works intensively.). תואר פועל שמחזק תואר בא לפניו: extremely tired.\nלא מפרידים בין הפועל למושא: She checked the numbers carefully. (ולא checked carefully the numbers)",
     usage: "תואר פועל מתאר איך, כמה פעמים, מתי ואיפה קורה דבר. כשיש כמה תארים לפני שם עצם הם נאמרים בסדר קבוע.",
     examples: ["She speaks slowly.", "He always walks to school.", "They live here.", "I have a beautiful big old house.", "She wore a lovely little red dress."],
-    genHint: "Use several -ly manner adverbs, frequency adverbs (always, never, often) and, where natural, two or three adjectives before a noun in the correct OSASCOMP order." },
+    genHint: "Use several -ly manner adverbs, frequency adverbs (always, never, often) and, where natural, two or three adjectives before a noun in the correct OSASCOMP order.",
+    law: "frequency adverbs go before the main verb but after am/is/are/was/were; no adverb between a verb and its object" },
   { level: 14, legacy: 9, category: "future", title: "Future — going to", heTitle: "עתיד — going to", heDesc: "תכניות והחלטות לעתיד הקרוב.",
     structure: "am/is/are + going to + פועל בסיסי.",
     usage: "תכנית או כוונה שכבר הוחלטה מראש, או תחזית המבוססת על ראיה כרגע.",
@@ -9521,21 +9552,24 @@ const GRAMMAR_CURRICULUM = [
     usage: "מדגישים כמה זמן פעולה תהיה נמשכת עד נקודה מסוימת בעתיד.",
     examples: ["By next year, I will have been working here for ten years.", "By June, she will have been studying English for three years."] },
   { level: 22, legacy: 14, category: "other", title: "Comparatives & superlatives (incl. equality & quantity)", heTitle: "השוואת תארים: שוויון, יתרון ועליון + כמויות", heDesc: "השוואה בין שניים, שוויון, עליון, והשוואת כמויות.",
-    structure: "השוואת שוויון: as + תואר + as (שווה ל-). תארים קצרים: er- להשוואה, the...est- לעליון (big→bigger→the biggest). תארים קצרים המסתיימים ב-y: y→i (happy→happier→the happiest). תארים ארוכים: more/the most + תואר. צורות חריגות: good→better→the best, bad→worse→the worst. כמויות: many/much הופכים ל-more בהשוואה, ו-most מציין 'רוב'/'הכי הרבה'.",
+    structure: "השוואת שוויון: as + תואר + as (שווה ל-). תארים קצרים: er- להשוואה, the...est- לעליון (big→bigger→the biggest). תארים קצרים המסתיימים ב-y: y→i (happy→happier→the happiest). תארים ארוכים: more/the most + תואר. צורות חריגות: good→better→the best, bad→worse→the worst. כמויות: many/much הופכים ל-more בהשוואה, ו-most מציין 'רוב'/'הכי הרבה'.\n\nלא שווה: not as + תואר + as, או less + תואר + than: not as cheap as / less expensive than. בתוך as … as התואר בצורת הבסיס.\nבצורת העליון תמיד the, ואחריו in (מקום או קבוצה) או of: the oldest in the class, the best day of the year. one of the + עליון + שם עצם ברבים: one of the busiest months.\nכתיב: תואר שמסתיים ב-e מקבל r / st (large → larger); תנועה קצרה ועיצור — מכפילים (big → bigger); שתי הברות שמסתיימות ב-y (busy → busier → busiest).\nעוד חריגים: far → farther / further, little → less → least.\nבתארים האלה שתי הצורות נכונות: narrow, simple, clever, quiet, polite, gentle, friendly (friendlier / more friendly).\nכמות: more students than, the most laboratories, the same number as. השוואה: compared to / compared with (ולא in compared to).\nטעויות: לא מסמנים פעמיים (more larger ✗, most expensivest ✗) · personaler ✗ → more personal · best than ✗ → better than.",
     usage: "as...as = שני דברים שווים. er/more = השוואה בין שניים. est/most = הבולט מתוך קבוצה. אותו עיקרון גם עבור כמויות.",
-    examples: ["He is as tall as me.", "This book is bigger than that one.", "It is the biggest book on the shelf.", "This story is more interesting.", "The most expensive car.", "Good → better → the best.", "Most people like chocolate.", "I have many books, but he has more books."] },
+    examples: ["He is as tall as me.", "This book is bigger than that one.", "It is the biggest book on the shelf.", "This story is more interesting.", "The most expensive car.", "Good → better → the best.", "Most people like chocolate.", "I have many books, but he has more books."],
+    law: "never double-mark a comparison (no 'more bigger' or 'most best'); 'the' before a superlative; the base adjective inside as...as" },
   { level: 23, legacy: 15, category: "other", title: "Few/Little vs. A few/A little", heTitle: "כמויות קטנות: few/little מול a few/a little", heDesc: "ניואנס בין 'מעט מדי' לבין 'קצת, וזה בסדר'.",
     structure: "Few + שם עצם ספיר ברבים = מעט מדי, כמעט אין (משמעות שלילית). A few + שם עצם ספיר ברבים = כמה, מספר קטן אך סביר (משמעות ניטרלית/חיובית). Little + שם עצם בלתי-ספיר = מעט מדי. A little + שם עצם בלתי-ספיר = קצת, ומספיק.",
     usage: "הבחירה בין הצורה עם 'a' לבלעדיה משנה את המשמעות מ'לא מספיק' ל'מספיק, אך לא הרבה'.",
     examples: ["She has few friends.", "She has a few friends.", "There is little water left.", "There is a little water left."] },
   { level: 24, legacy: 16, category: "present", title: "Present Continuous", heTitle: "הווה ממושך", heDesc: "פעולה שקורית ממש עכשיו.",
-    structure: "am/is/are + פועל+ing.",
+    structure: "am/is/are + פועל+ing.\n\nכל הגופים: I am, he / she / it is, we / you / they are + פועל+ing. שלילה: am / is / are + not. שאלה: Am / Is / Are + נושא + פועל+ing? (Why are you working? ולא Why you are working?)\nשימושים: ברגע הדיבור · משהו שהתחיל ולא הסתיים, גם אם לא בדיוק עכשיו (I'm reading a great book.) · תקופה סביב ההווה: today, this week, this semester, these days, at the moment · מצב זמני (I'm living with friends until I find a flat.) · שינוי שמתרחש, עם get, change, become, increase, rise, fall, grow, improve, begin, start (Prices are rising.).\nalways בזמן ממושך = יותר מדי, לרוב תלונה: He's always complaining. (לעומת He always complains = בכל פעם)\nפעלי מצב, בדרך כלל לא בזמן ממושך: know, believe, understand, want, need, prefer, like, love, hate, own, belong, remember, seem, contain, fit, consist, realise, suppose, mean. (I know, ולא I am knowing)\nפעלים עם שתי משמעויות:\nthink — דעה: I think it's fine. · שוקל: I'm thinking about moving.\nhave — בעלות: I have two classes. · פעילות: I'm having lunch.\nsee — מבין או רואה: I see what you mean. · פגישה קבועה: I'm seeing the doctor tomorrow.\nsee, hear, smell, taste — לרוב בזמן פשוט, ופעמים רבות עם can (I can hear music.).\nlook, feel על עכשיו — שתי הצורות אפשריות; בהרגל פשוט (I usually feel tired.).\nbe — He is selfish (אופי) · He is being selfish (מתנהג כך עכשיו).\nפשוט או ממושך: פשוט לקבוע, חוזר ועובדות (Water boils at 100 degrees.), ממושך לעכשיו ולזמני (The water is boiling.).",
     usage: "פעולה שמתרחשת ממש ברגע הדיבור, או תכנית קבועה לעתיד הקרוב.",
-    examples: ["She is reading a book right now.", "We are meeting them tomorrow at six.", "I am not listening to music."] },
+    examples: ["She is reading a book right now.", "We are meeting them tomorrow at six.", "I am not listening to music.", "I usually walk, but this week I am cycling.", "Prices are rising.", "He's always losing his keys."],
+    law: "no progressive with state verbs (know, want, like, need, believe, understand, seem, belong, contain, mean)" },
   { level: 25, legacy: 17, category: "past", title: "Past Continuous", heTitle: "עבר ממושך", heDesc: "פעולה שהייתה באמצע כשמשהו אחר קרה.",
-    structure: "was/were + פועל+ing.",
+    structure: "was/were + פועל+ing.\n\nכל הגופים: I / he / she / it was + ing, we / you / they were + ing. שלילה: wasn't / weren't + ing. שאלה: Was / Were + נושא + ing? תשובה קצרה: Yes, she was. / No, they weren't.\nשימושים: פעולה שהתחילה ועוד לא הסתיימה ברגע מסוים בעבר (at ten last night, this time last year, half an hour ago) · פעולה ארוכה ברקע שפעולה קצרה קוטעת: I was cooking when she rang. The phone rang while I was sleeping. · שתי פעולות במקביל: While he was reading, she was writing.\nההבדל: When he arrived, we ate. (קודם הגיע) · When he arrived, we were eating. (כבר היינו באמצע)\nפעלי מצב נשארים בעבר פשוט: I knew him. למצב מספיק be: I was on the bus.\nבסיפור: העבר הפשוט מקדם את העלילה והעבר הממושך מצייר את הרקע. מילות חיבור: when, while, suddenly, then, after that, soon, a few minutes later, at first, finally.",
     usage: "פעולה שהייתה באמצע התרחשות ברגע מסוים בעבר, לרוב כשמשהו אחר קטע אותה.",
-    examples: ["They were playing when it started to rain.", "I was sleeping at midnight.", "What were you doing at 8pm?"] },
+    examples: ["They were playing when it started to rain.", "I was sleeping at midnight.", "What were you doing at 8pm?"],
+    law: "past continuous paints the background, past simple tells the events; state verbs stay in the simple" },
   { level: 26, legacy: null, id: "continuous-neg-q", category: "present", title: "Continuous tenses — negative & questions (am / is / are / was / were)", heTitle: "זמנים ממושכים — שלילה ושאלות (am / is / are / was / were)", heDesc: "שלילה והיפוך בזמנים הממושכים: הווה ממושך ועבר ממושך.",
     structure: "העוזר be משתנה לפי הנושא ולפי הזמן:\nהווה: I am (I'm) | he / she / it is | you / we / they are.\nעבר: I / he / she / it was | you / we / they were.\nשלילה: נושא + be + not + V-ing: I'm not, he isn't (is not), they aren't (are not), I wasn't (was not), we weren't (were not).\nלצורה I'm not אין קיצור אחר (לא amn't).\nשאלה — היפוך (be לפני הנושא): Am I…? Is she…? Are you…? Was he…? Were they…? + V-ing.\nעם מילת שאלה: What are you doing? Why was she crying?\nתשובה קצרה: Yes, I am. / No, he isn't. / Yes, we were.\nהפועל נשאר V-ing, בלי s: He isn't working ✓ — He isn't works ✗.\nעתיד ממושך: Will you be working? I won't be sleeping.",
     usage: "מבטאים שמשהו לא קורה (או לא התרחש) ברגע מסוים, או שואלים מה קורה / התרחש באותו רגע.",
@@ -9551,13 +9585,14 @@ const GRAMMAR_CURRICULUM = [
     examples: ["May I come in?", "You should rest.", "We have to leave now.", "You don't need to wait.", "Would you like some tea?", "She could swim when she was five."],
     genHint: "Use a natural variety of the modals and semi-modals, including negatives and questions, in dialogue." },
   { level: 29, legacy: 19, category: "present", title: "Present Perfect (basic)", heTitle: "הווה מושלם (בסיסי)", heDesc: "חוויות וניסיון עד עכשיו, ללא ציון זמן מדויק.",
-    structure: "have/has + פועל בצורת עבר שלישי (participle: visited, eaten, been...).",
-    usage: "ניסיון או חוויה שקרו מתישהו בעבר עד עכשיו, בלי לציין מתי בדיוק.",
+    structure: "have/has + פועל בצורת עבר שלישי (participle: visited, eaten, been...).\n\nI / you / we / they have + V3, he / she / it has + V3. שלילה: haven't / hasn't + V3. שאלה: Have / Has + נושא + V3? (How long have you lived here?) תשובה קצרה: Yes, I have. / No, she hasn't.\nשלושה שימושים: 1. משהו שקרה ויש לו תוצאה עכשיו, או חדשה (I've lost my pen.) · 2. ניסיון בחיים (I've been to Italy twice. It's the best film I've seen.) · 3. תקופה שנמשכת עד עכשיו (for ten years, since 2019, this week, so far, recently).\nמילות זמן: just, already, yet (בשלילה ובשאלה, בסוף), ever, never, before, since (נקודת התחלה), for (משך), so far, over the past years.\nhave been to = ביקר וחזר.",
+    usage: "קשר בין העבר להווה: תוצאה עכשיו, ניסיון חיים, או תקופה שנמשכת עד עכשיו.",
     examples: ["I have visited Paris twice.", "She has never eaten sushi.", "Have you ever seen the ocean?"] },
   { level: 30, legacy: 20, category: "present", title: "Present Perfect vs. Simple Past", heTitle: "הווה מושלם מול עבר פשוט", heDesc: "מתי להשתמש בכל אחד מהזמנים.",
-    structure: "Present Perfect — בלי זמן מדויק (already, yet, ever, never). Simple Past — עם זמן מדויק (yesterday, last week, in 2020).",
+    structure: "Present Perfect — בלי זמן מדויק (already, yet, ever, never). Simple Past — עם זמן מדויק (yesterday, last week, in 2020).\n\nתקופה שעוד לא נגמרה (today, this week, since 2019) → Present Perfect: We've written two pages today. תקופה סגורה (yesterday, last week, from 2019 to 2022, in 1999, two days ago, when I was a child, וגם שאלת When…?) → Past Simple.\nטעויות: I've bought it last week ✗ → I bought it last week · Where have you been yesterday? ✗ · When has it been published? ✗ → When was it published?\nעבודה שנגמרה: He worked there for 15 years, then left. מצב שעדיין נכון: She has lived there all her life. על אדם שמת מדברים ב-Past Simple.\nבשיחה: החדשה ב-Perfect והפרטים ב-Simple: He's gone out. — When did he go?",
     usage: "בוחרים לפי אם מציינים מתי בדיוק הפעולה קרתה.",
-    examples: ["I have already eaten.", "I ate at noon.", "She has just arrived.", "She arrived an hour ago."] },
+    examples: ["I have already eaten.", "I ate at noon.", "She has just arrived.", "She arrived an hour ago."],
+    law: "no present perfect with a finished time (yesterday, last week, in 2019, ... ago)" },
   { level: 31, legacy: null, id: "subject-object-questions", category: "other", title: "Subject vs. object questions", heTitle: "שאלות נושא מול שאלות מושא", heDesc: "ההבדל במבנה בין שאלה על מבצע הפעולה לשאלה על מי שהפעולה מתבצעת עליו.",
     structure: "שאלת נושא — מילת השאלה היא מי שעושה את הפעולה (מי / מה עשה):\nWho / What / Which (+ שם עצם) + פועל.\nבלי do / does / did ובלי היפוך! הפועל מותאם בזמן ובגוף כמו במשפט חיובי.\nהווה: Who likes tea? (גוף שלישי → likes עם s). עבר: Who called you? (V2).\n\nשאלת מושא — מילת השאלה היא מי שהפעולה מתבצעת עליו (את מי / את מה):\nWho(m) / What / Which + עוזר + נושא + פועל בסיסי.\nהווה: Who do you like? / What does she want? (do עם I / you / we / they; does עם he / she / it; הפועל בלי s).\nעבר: Who did you call? (did + V1).\nעם be: Who is she? What are you doing?\nמילת יחס בסוף: Who are you talking to? (רשמי: To whom are you talking?)\n\nטריק: אם התשובה היא הנושא (Tom called me → Who called me?) — אין עוזר. אם התשובה היא המושא (I called Tom → Who did you call?) — צריך עוזר והיפוך.",
     usage: "שואלים 'מי עשה' (נושא) או 'את מי / מה עשו לו' (מושא). המבנה של כל שאלה שונה.",
@@ -9577,9 +9612,10 @@ const GRAMMAR_CURRICULUM = [
     usage: "שאלה מנומסת יותר, או שאלה בתוך משפט אחר.",
     examples: ["Do you know where he lives?", "Could you tell me what time it is?", "I wonder why she left early."] },
   { level: 35, legacy: 23, category: "other", title: "Connectors: because, although, however", heTitle: "מילות קישור: סיבה וניגוד", heDesc: "קישור רעיונות מנוגדים או סיבתיים.",
-    structure: "because + סיבה (בתוך אותו משפט). although + ניגוד (בתוך אותו משפט). However, + משפט חדש (בתחילת משפט, אחרי פסיק).",
+    structure: "because + סיבה (בתוך אותו משפט). although + ניגוד (בתוך אותו משפט). However, + משפט חדש (בתחילת משפט, אחרי פסיק).\n\nעוד מילות קישור:\nסדר והוספה: First of all, Firstly, Secondly, Thirdly, Also, In addition, Moreover, Furthermore.\nדוגמה: For example, For instance, such as.\nסיבה ותוצאה: because, so.\nניגוד: but, although, even though, However, instead of + ing.\nסיכום: In conclusion, To sum up, Overall.\nאחרי מילת קישור שפותחת משפט בא פסיק (Moreover, …). חלק שמתחיל ב-Because לבדו אינו משפט שלם — מחברים אותו למשפט העיקרי. שני משפטים קרובים אפשר לחבר בנקודה-פסיק ( ; ).",
     usage: "קישור בין שתי מחשבות — כשאחת גורמת לשנייה (because) או סותרת אותה (although / however).",
-    examples: ["He stayed home because he was sick.", "Although it was raining, we went out.", "It was raining. However, we went out."] },
+    examples: ["He stayed home because he was sick.", "Although it was raining, we went out.", "It was raining. However, we went out."],
+    law: "a comma after an opening linker (However, / Also, / For example,); in narration no lone 'Because ...' fragment" },
   { level: 36, legacy: 24, category: "other", title: "Passive voice — present & past", heTitle: "סביל — הווה ועבר", heDesc: "כשהדגש הוא על הפעולה ולא על מי שביצע אותה.",
     structure: "am/is/are + פועל בעבר שלישי (הווה). was/were + פועל בעבר שלישי (עבר). מי שביצע: by + מבצע הפעולה (אופציונלי).",
     usage: "כשלא חשוב או לא ידוע מי ביצע את הפעולה, או כשרוצים להדגיש את מה שקרה ולא את מי שעשה זאת.",
@@ -9606,15 +9642,16 @@ const GRAMMAR_CURRICULUM = [
     usage: "ניחוש בדרגות ודאות שונות: might/could = אולי, must = כמעט בטוח.",
     examples: ["She might be at home.", "He must have forgotten.", "They could be on their way."] },
   { level: 42, legacy: 29, category: "other", title: "Relative clauses (who / which / that)", heTitle: "פסוקיות זיקה", heDesc: "הוספת מידע על שם עצם.",
-    structure: "who = לאנשים. which = לדברים. that = לשניהם (בעיקר בדיבור). הפסוקית מגיעה מיד אחרי שם העצם.",
+    structure: "who = לאנשים. which = לדברים. that = לשניהם (בעיקר בדיבור). הפסוקית מגיעה מיד אחרי שם העצם.\n\nwhere למקומות, ואחריו נושא ופועל: a lab where students test projects. אם הפועל בא מיד, משתמשים ב-which / that: a university which offers… (ולא where offers)\nפסוקית מזהה, בלי פסיקים — who / that: Students who work are busy.\nמידע נוסף, בין פסיקים — who / which, אף פעם לא that: My brother, who studies physics, works at night.\nwhich אחרי פסיק יכול להתייחס לכל המשפט שלפניו: They finished early, which surprised us.\nחיבור שני משפטים: מילת הזיקה מחליפה את החלק החוזר: There is a room. We study there. → There is a room where we study.\nטעויות: a person which ✗ · a program who ✗ · people which ✗",
     usage: "הוספת מידע מזהה או נוסף על שם עצם, בלי לפתוח משפט חדש.",
-    examples: ["The man who lives next door is a doctor.", "The book that I read was great.", "This is the house which I grew up in."] },
+    examples: ["The man who lives next door is a doctor.", "The book that I read was great.", "This is the house which I grew up in.", "This is the town where I was born.", "My brother, who studies physics, works at night."],
+    law: "who for people, which for things, where + subject for places; clauses between commas use who/which, never that" },
   { level: 43, legacy: 30, category: "other", title: "Reported speech — statements", heTitle: "דיבור עקיף — משפטי אמירה", heDesc: "העברת דברים שמישהו אמר.",
     structure: "said/told + (that) + נושא + פועל — הזמן 'זז אחורה' (present→past, past→past perfect).",
     usage: "מספרים למישהו מה אמר אדם אחר, בלי לצטט מילה במילה.",
     examples: ["\"I am tired,\" she said. → She said that she was tired.", "\"I saw him,\" he said. → He said that he had seen him."] },
   { level: 44, legacy: 31, category: "other", title: "Gerunds vs. infinitives", heTitle: "שם פועל ing- מול to", heDesc: "פעלים ששולטים בצורת הפועל הבאה.",
-    structure: "אחרי enjoy / finish / avoid / suggest → פועל+ing. אחרי want / decide / hope / plan → to + פועל בסיסי.",
+    structure: "אחרי enjoy / finish / avoid / suggest → פועל+ing. אחרי want / decide / hope / plan → to + פועל בסיסי.\n\nenjoy + ing בלי in: I enjoy reading.\nמטרה: to + פועל ולא for + ing: She went there to look for information.\nmake it + תואר + (for someone) + to: It makes it easier to learn.\nאחרי can / must / should בא פועל בסיסי בלי to. תוכנית שעדיין שוקלים: be thinking about + ing.",
     usage: "בוחרים צורה לפי הפועל הראשון במשפט — כל פועל 'שולט' בצורה קבועה של הפועל שאחריו.",
     examples: ["I enjoy reading.", "I want to read.", "She finished cleaning the house.", "They decided to leave early."] },
   { level: 45, legacy: 32, category: "present", title: "Present Perfect Continuous", heTitle: "הווה מושלם ממושך", heDesc: "פעולה שנמשכת מהעבר עד עכשיו.",
@@ -9889,6 +9926,12 @@ function getNewestPoetryAtOrBelowLevel(level) {
   return cumulative.filter((g) => g.level === maxLevel);
 }
 
+// Correctness points of the structures already taught (the `law` field), in one short line for the writing prompt.
+function usageLawsLine(rules) {
+  const laws = rules.map((g) => g.law).filter(Boolean);
+  return laws.length ? ` Wherever those structures appear, write them correctly: ${laws.join("; ")}.` : "";
+}
+
 function getLevelInfo(level) {
   const cumulative = getCumulativeGrammar(level);
   const newest = getNewGrammarAtLevel(level);
@@ -9904,7 +9947,7 @@ function getLevelInfo(level) {
         upcomingGrammar.length
           ? `, including the very next structures the reader has NOT learned yet: ${upcomingGrammar.map((g) => g.title).join("; ")}${GRAMMAR_CURRICULUM.length > level + upcomingGrammar.length ? " — and every more advanced structure after those" : ""}`
           : ""
-      }. If a sentence would need a forbidden structure, rewrite it with an allowed one.${
+      }. If a sentence would need a forbidden structure, rewrite it with an allowed one.${usageLawsLine(cumulative)}${
         newest.length
           ? ` NEW AT THIS LEVEL — let the reader practise it in context: weave ${newest.map(showcaseLine).join("; ")} naturally and clearly into the text, several times and spread across it, without forcing it and without ever breaking the cap above.`
           : ""
@@ -49760,9 +49803,22 @@ const GRAMMAR_CATEGORY_STYLES = {
   past: { label: "עבר (Past)", bg: "#E9F1FB", cardBg: "#F3F8FD", border: "#82A8D8", accent: "#33578C" },
   future: { label: "עתיד (Future)", bg: "#FDEEF3", cardBg: "#FEF6F9", border: "#D98BAE", accent: "#9C4A6B" },
   other: { label: "כללים נוספים (Additional Rules)", bg: "#EEF6E9", cardBg: "#F5FAF2", border: "#8FBB6E", accent: "#4C7A34" },
+  basics: { label: "יסודות השפה והכתיבה (Language basics)", bg: "#F1ECF8", cardBg: "#F8F5FC", border: "#A98FCF", accent: "#5D438A" },
 };
 function grammarCategoryStyle(g) {
   return GRAMMAR_CATEGORY_STYLES[g.category] || GRAMMAR_CATEGORY_STYLES.other;
+}
+
+// Keeps each English phrase inside a Hebrew line in its own left-to-right run, so its punctuation and word order
+// do not jump to the other side.
+function isolateEnglish(text) {
+  return String(text || "").replace(/["'“‘\-]?[A-Za-z0-9](?:[^\u0590-\u05FF\n→]*[A-Za-z0-9])?["'”’]?\)?[.?!…]*/g, (run, offset, all) => {
+    let end = run.length;
+    if (run.includes(")") && !run.includes("(")) end = run.indexOf(")");
+    // A closing period belongs to the English only when the phrase is a whole quoted sentence; otherwise it ends the Hebrew one.
+    else if (/[.…]$/.test(run) && !(/^["'“‘]?[A-Z]/.test(run) && /(^|\n|[:(])\s*$/.test(all.slice(0, offset)))) end = run.replace(/[.…]+$/, "").length;
+    return "\u2066" + run.slice(0, end) + "\u2069" + run.slice(end);
+  });
 }
 
 function GrammarRefCard({ g, learned }) {
@@ -49793,7 +49849,7 @@ function GrammarRefCard({ g, learned }) {
           marginTop: 2,
         }}
       >
-        L{g.level}
+        {g.level ? `L${g.level}` : "★"}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
@@ -49805,17 +49861,17 @@ function GrammarRefCard({ g, learned }) {
             </div>
           )}
         </div>
-        <div style={{ fontSize: 13, color: "#3d453f", marginTop: 3 }}>{g.heDesc}</div>
+        <div style={{ fontSize: 13, color: "#3d453f", marginTop: 3 }}>{isolateEnglish(g.heDesc)}</div>
         {g.structure && (
           <div style={{ marginTop: 8 }}>
             <div style={{ fontSize: 11.5, fontWeight: 700, color: cs.accent, marginBottom: 2 }}>מבנה</div>
-            <div style={{ fontSize: 13, color: "#3d453f", whiteSpace: "pre-line", lineHeight: 1.55 }}>{g.structure}</div>
+            <div style={{ fontSize: 13, color: "#3d453f", whiteSpace: "pre-line", lineHeight: 1.55 }}>{isolateEnglish(g.structure)}</div>
           </div>
         )}
         {g.usage && (
           <div style={{ marginTop: 6 }}>
             <div style={{ fontSize: 11.5, fontWeight: 700, color: cs.accent, marginBottom: 2 }}>מתי משתמשים</div>
-            <div style={{ fontSize: 13, color: "#3d453f", lineHeight: 1.55 }}>{g.usage}</div>
+            <div style={{ fontSize: 13, color: "#3d453f", lineHeight: 1.55 }}>{isolateEnglish(g.usage)}</div>
           </div>
         )}
         {g.examples && g.examples.length > 0 && (
@@ -49924,8 +49980,8 @@ function GrammarReferenceView({ state }) {
             }}
           >
             {tab === "grammar" ? (
-              ["present", "past", "future", "other"].map((cat) => {
-                const items = curriculum.filter((g) => g.category === cat).sort((a, b) => a.level - b.level);
+              ["present", "past", "future", "other", "basics"].map((cat) => {
+                const items = curriculum.concat(LANGUAGE_BASICS).filter((g) => g.category === cat).sort((a, b) => a.level - b.level);
                 if (items.length === 0) return null;
                 const cs = GRAMMAR_CATEGORY_STYLES[cat];
                 return (
@@ -49976,7 +50032,7 @@ function GrammarReferenceView({ state }) {
                             padding: "1px 6px",
                           }}
                         >
-                          L{g.level}
+                          {g.level ? `L${g.level}` : "★"}
                         </span>
                         <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
                           <span style={{ fontWeight: 600, fontSize: 13.5 }}>{g.heTitle}</span>
@@ -50024,7 +50080,7 @@ function GrammarReferenceView({ state }) {
                         padding: "1px 6px",
                       }}
                     >
-                      L{g.level}
+                      {g.level ? `L${g.level}` : "★"}
                     </span>
                     <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
                       <span style={{ fontWeight: 600, fontSize: 13.5 }}>{g.heTitle}</span>
@@ -50039,8 +50095,8 @@ function GrammarReferenceView({ state }) {
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {tab === "grammar" ? (
-          ["present", "past", "future", "other"].map((cat) => {
-            const items = curriculum.filter((g) => g.category === cat).sort((a, b) => a.level - b.level);
+          ["present", "past", "future", "other", "basics"].map((cat) => {
+            const items = curriculum.concat(LANGUAGE_BASICS).filter((g) => g.category === cat).sort((a, b) => a.level - b.level);
             if (items.length === 0) return null;
             const cs = GRAMMAR_CATEGORY_STYLES[cat];
             return (
@@ -50062,7 +50118,7 @@ function GrammarReferenceView({ state }) {
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {items.map((g) => (
                     <div key={ruleKey(g)} id={`grule-${ruleKey(g)}`} style={cvStyle}>
-                      <GrammarRefCard g={g} learned={g.level <= learnedLevel} />
+                      <GrammarRefCard g={g} learned={!!g.level && g.level <= learnedLevel} />
                     </div>
                   ))}
                 </div>
@@ -50072,7 +50128,7 @@ function GrammarReferenceView({ state }) {
         ) : (
           curriculum.map((g) => (
             <div key={ruleKey(g)} id={`grule-${ruleKey(g)}`} style={cvStyle}>
-              <GrammarRefCard g={g} learned={g.level <= learnedLevel} />
+              <GrammarRefCard g={g} learned={!!g.level && g.level <= learnedLevel} />
             </div>
           ))
         )}
