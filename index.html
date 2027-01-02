@@ -25,9 +25,9 @@
        doesn't fully support the manifest). icon-192.png, icon-512.png and
        apple-touch-icon.png live in public/ and are copied to the site root by Vite. -->
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" href="/icon-192.png?v=2" sizes="192x192" type="image/png" />
-  <link rel="icon" href="/icon-512.png?v=2" sizes="512x512" type="image/png" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+  <link rel="icon" href="/icon-192.png?v=3" sizes="192x192" type="image/png" />
+  <link rel="icon" href="/icon-512.png?v=3" sizes="512x512" type="image/png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3" />
   <meta name="theme-color" content="#23342E" />
   <meta name="application-name" content="ספריית אנגלית" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -61,38 +61,38 @@
   .sp-halo { inset: -28%; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.95) 0, rgba(255,232,170,.85) 32%, rgba(247,218,140,.34) 42%, rgba(140,176,228,.24) 52%, rgba(236,238,230,0) 68%); opacity: 0; animation: sp-halo 1.1s .15s ease-out forwards, sp-breathe 3.4s 1.4s ease-in-out infinite; }
   .sp-rays { inset: -48%; border-radius: 50%; background: repeating-conic-gradient(rgba(201,158,76,.3) 0 7deg, rgba(201,158,76,0) 7deg 22.5deg); -webkit-mask-image: radial-gradient(circle, #000 28%, transparent 66%); mask-image: radial-gradient(circle, #000 28%, transparent 66%); opacity: 0; animation: sp-fade .9s .5s ease-out forwards, sp-spin 24s linear infinite; }
   .sp-shadow { left: 12%; right: 12%; bottom: 0; height: 12%; border-radius: 50%; background: radial-gradient(closest-side, rgba(35,52,62,.28), rgba(35,52,62,0)); opacity: 0; animation: sp-shadow 3s .2s ease-in-out infinite alternate; }
-  .sp-float { animation: sp-float 3.2s .2s ease-in-out infinite; }
+  .sp-float { animation: sp-float 4.2s .2s ease-in-out infinite; }
   .sp-float, .sp-grow, .sp-spin, .sp-disc { position: absolute; inset: 0; transform-style: preserve-3d; }
-  .sp-grow { animation: sp-grow 1.4s .3s cubic-bezier(.3,1.35,.5,1) both; }
-  .sp-spin { animation: sp-flip 1.9s .35s cubic-bezier(.55,.05,.2,1) both; }
-  .sp-disc { inset: 9%; animation: sp-sway 5s 2.25s linear infinite; }
-  .sp-disc > i { position: absolute; inset: 0; border-radius: 50%; background: linear-gradient(100deg, #8a6420, #f1d684 18%, #a97f2a 37%, #fff0b8 58%, #b0832c 78%, #e5c36c); transform: translateZ(var(--z)); }
+  .sp-grow { animation: sp-grow 1.8s .3s cubic-bezier(.3,1.35,.5,1) both; }
+  .sp-spin { animation: sp-flip 2.7s .35s cubic-bezier(.55,.05,.2,1) both; }
+  .sp-disc { inset: 10%; animation: sp-sway 7s 3.05s linear infinite; }
+  .sp-disc > i { position: absolute; inset: 0; border-radius: 26%; background: linear-gradient(100deg, #8a6420, #f1d684 18%, #a97f2a 37%, #fff0b8 58%, #b0832c 78%, #e5c36c); transform: translateZ(var(--z)); }
   .sp-face, .sp-back { -webkit-backface-visibility: hidden; backface-visibility: hidden; }
-  .sp-face, .sp-back { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 15deg, #a67c2b, #fbe9ad 11%, #cda043 22%, #fff5cd 35%, #b08428 49%, #efd180 62%, #a67c2b 73%, #ffecb0 85%, #c0922f 94%, #a67c2b); }
-  .sp-in { position: absolute; inset: 2.6%; border-radius: 50%; overflow: hidden; background: #e6eaf1; }
+  .sp-face, .sp-back { position: absolute; inset: 0; border-radius: 26%; background: conic-gradient(from 15deg, #a67c2b, #fbe9ad 11%, #cda043 22%, #fff5cd 35%, #b08428 49%, #efd180 62%, #a67c2b 73%, #ffecb0 85%, #c0922f 94%, #a67c2b); }
+  .sp-in { position: absolute; inset: 2.6%; border-radius: 24.7%; overflow: hidden; background: #e6eaf1; }
   .sp-art { position: absolute; left: -10.43%; top: -10.43%; width: 120.86%; height: 120.86%; }
   .sp-art img { position: absolute; display: block; }
   .sp-art .sp-bg { left: 0; top: 0; width: 100%; height: 100%; }
-  .sp-in::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(128,92,28,.5), inset 0 0 0 4px rgba(255,246,214,.75), inset 0 0 14px 5px rgba(86,124,182,.22); }
+  .sp-in::after { content: ""; position: absolute; inset: 0; border-radius: 24.7%; box-shadow: inset 0 0 0 1px rgba(128,92,28,.5), inset 0 0 0 4px rgba(255,246,214,.75), inset 0 0 14px 5px rgba(86,124,182,.22); }
   .sp-face { transform: translateZ(12px); }
   .sp-back { transform: rotateY(180deg) translateZ(12px); }
   .sp-sky { position: absolute; inset: 0; opacity: 0; animation: sp-fade 1.4s .2s ease-out forwards; background: radial-gradient(85% 44% at 50% 47%, rgba(120,158,214,0) 0, rgba(120,158,214,.05) 45%, rgba(96,136,198,.14) 72%, rgba(68,108,172,.24) 100%); }
   .sp-orbit { inset: -10%; width: 120%; height: 120%; overflow: visible; pointer-events: none; fill: none; opacity: 0; animation: sp-fade 1s 1.6s forwards; }
   .sp-orbit path { stroke: rgba(190,146,60,.55); stroke-width: .45; }
-  .sp-orbit path + path { stroke: #e3b54f; stroke-width: 1.2; stroke-linecap: round; stroke-dasharray: 15 300; animation: sp-run 3.8s linear infinite; }
+  .sp-orbit path + path { stroke: #e3b54f; stroke-width: 1.2; stroke-linecap: round; stroke-dasharray: 15 300; animation: sp-run 5.2s linear infinite; }
   .sp-3d { inset: 0; z-index: 1; perspective: 1100px; isolation: isolate; }
   .sp-front { z-index: 2; }
   .sp-stage > .sp-bits { z-index: 3; }
   .sp-b1, .sp-b2, .sp-b3 { transform-origin: 50% 100%; animation: sp-hop 1s cubic-bezier(.4,0,.4,1) both, sp-idle 2.8s ease-in-out infinite; }
-  .sp-b1 { animation-delay: 2.1s, 3.9s; }
-  .sp-b2 { animation-delay: 2.22s, 4.05s; }
-  .sp-b3 { animation-delay: 2.34s, 4.2s; }
-  .sp-b4 { transform-origin: 62% 98%; animation: sp-lean 1.35s 2.46s cubic-bezier(.4,0,.4,1) both, sp-idle4 2.8s 4.35s ease-in-out infinite; }
-  .sp-shelf { animation: sp-thud .9s 2.7s ease-out both; }
-  .sp-glass { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; z-index: 1; }
+  .sp-b1 { animation-delay: 2.9s, 4.7s; }
+  .sp-b2 { animation-delay: 3.02s, 4.85s; }
+  .sp-b3 { animation-delay: 3.14s, 5s; }
+  .sp-b4 { transform-origin: 62% 98%; animation: sp-lean 1.35s 3.26s cubic-bezier(.4,0,.4,1) both, sp-idle4 2.8s 5.15s ease-in-out infinite; }
+  .sp-shelf { animation: sp-thud .9s 3.5s ease-out both; }
+  .sp-glass { position: absolute; inset: 0; border-radius: 24.7%; overflow: hidden; z-index: 1; }
   .sp-shine { position: absolute; top: -20%; bottom: -20%; left: 0; width: 34%; background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.85), rgba(255,255,255,0)); transform: translateX(-180%) skewX(-18deg); animation: sp-shine 2.8s 1.25s ease-in-out infinite; }
   .sp-bits { inset: 0; pointer-events: none; }
-  .sp-bits i { position: absolute; top: 22%; opacity: 0; font-style: normal; animation: sp-rise 2.2s var(--d) ease-out infinite; }
+  .sp-bits i { position: absolute; top: 22%; opacity: 0; font-style: normal; animation: sp-rise 3s var(--d) ease-out infinite; }
   .sp-bits i.sp-l:nth-child(even) { color: #9A6B3C; }
   .sp-l { font-family: Georgia, serif; font-weight: 700; line-height: 1; color: #1F3A5F; text-shadow: 0 1px 0 #fff, 0 0 8px #fff; }
   .sp-p { width: 23px; height: 30px; border-radius: 2px; background: repeating-linear-gradient(#fffdf6 0 4px, #c9b48d 4px 5px); box-shadow: 0 0 0 1px rgba(31,58,95,.28), 0 4px 10px rgba(31,58,95,.18); }
@@ -114,7 +114,7 @@
   @keyframes sp-run { to { stroke-dashoffset: -315; } }
   @keyframes sp-shadow { from { opacity: .9; transform: scale(1); } to { opacity: .55; transform: scale(.86); } }
   @keyframes sp-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.6%); } }
-  @keyframes sp-grow { from { transform: scale(1); } to { transform: scale(1.07); } }
+  @keyframes sp-grow { from { transform: scale(1); } to { transform: scale(1.09); } }
   @keyframes sp-hop { 0% { transform: translateY(0) scale(1,1); } 14% { transform: translateY(0) scale(1.07,.92); } 42% { transform: translateY(-19%) scale(.95,1.06); } 64% { transform: translateY(0) scale(1.08,.91); } 80% { transform: translateY(-4%) scale(.99,1.01); } 100% { transform: translateY(0) scale(1,1); } }
   @keyframes sp-idle { 0%, 70%, 100% { transform: translateY(0); } 80% { transform: translateY(-7%); } 90% { transform: translateY(0); } }
   @keyframes sp-lean { 0% { transform: translateY(0) rotate(0); } 30% { transform: translateY(-17%) rotate(13deg); } 46% { transform: translateY(-13%) rotate(16deg); } 66% { transform: translateY(0) rotate(-4deg); } 80% { transform: translateY(0) rotate(4deg); } 92% { transform: translateY(0) rotate(-1deg); } 100% { transform: translateY(0) rotate(0); } }
