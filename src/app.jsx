@@ -1403,7 +1403,7 @@ function bgReadBookParam() {
     const ch = u.searchParams.get("chapter");
     u.searchParams.delete("book");
     u.searchParams.delete("chapter");
-    window.history.replaceState(null, "", u.pathname + (u.search || "") + u.hash);
+    window.history.replaceState(window.history.state, "", u.pathname + (u.search || "") + u.hash);
     bgPendingOpen = { id, chapter: ch !== null && ch !== "" && !isNaN(Number(ch)) ? Number(ch) : undefined };
   } catch (e) { /* ignore */ }
 }
@@ -23833,7 +23833,9 @@ function AboutTermsModal({ onClose }) {
 }
 
 function WordPopup({ popup, onClose, onSave, saved, onEdit, onPick, onAddSense }) {
-  useBackLayer(onClose);
+  // only while a word is actually showing: this component is always mounted, and counting it as an open
+  // window made every Back press "close" nothing and stay on the same screen
+  useBackLayer(onClose, !!popup);
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
   // Small "+" next to the other senses: type one more translation for this word.
@@ -26033,7 +26035,9 @@ function ClickableText({ content, source, savedWordsLower, onWordClick, onHighli
 // window of the app, not only from the on-screen "back" buttons: it first closes whatever the reader
 // opened last (a game, a panel, a popup, a dialog — see useBackLayer), then goes back screen by screen
 // to the exact place the reader came from (book + chapter included), and only from the home screen with
-// nothing open does it leave the app (press twice). Done with one history "guard" entry (see App).
+// nothing open does it leave the app (press twice). The browser history holds ONE REAL ENTRY per step
+// (screen or open window), added before the new screen is painted — iPhone's swipe-back shows a picture
+// of the previous entry, so that picture has to be the screen the reader is really going back to.
 // ---------------------------------------------------------------------------
 // ---- Back layers ------------------------------------------------------------------------------
 // Every window / sub-screen that can be "stepped out of" registers itself here while it is open
@@ -26041,18 +26045,20 @@ function ClickableText({ content, source, savedWordsLower, onWordClick, onHighli
 // the reader opened last — a game inside the games window, a chapter list inside the reader, a
 // confirmation inside settings — and only when nothing is open does it move between screens.
 const __backLayers = [];
-let __rrEnsureGuard = null;
+let __rrSyncHistory = null; // App installs it: brings the browser history in line with what is open
 function useBackLayer(handler, active = true) {
   const ref = useRef(handler);
   ref.current = handler;
-  useEffect(() => {
+  // layout effect: the history entry must be added before the new window is painted
+  useLayoutEffect(() => {
     if (!active) return undefined;
     const layer = { fn: () => (ref.current ? ref.current() : false) };
     __backLayers.push(layer);
-    if (__rrEnsureGuard) __rrEnsureGuard();
+    if (__rrSyncHistory) __rrSyncHistory();
     return () => {
       const k = __backLayers.indexOf(layer);
       if (k >= 0) __backLayers.splice(k, 1);
+      if (__rrSyncHistory) __rrSyncHistory();
     };
   }, [active]);
 }
@@ -26136,7 +26142,7 @@ function App() {
   const navStackRef = useRef([]); // places the reader came from, most recent last
   const navPrevRef = useRef({ view, storyId: activeStoryId, chapter: activeChapterIndex });
   const goingBackRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prev = navPrevRef.current;
     const changed = prev.view !== view || (view === "story" && prev.storyId !== activeStoryId);
     if (changed) {
@@ -26145,12 +26151,15 @@ function App() {
       if (view === "home") {
         st.length = 0; // home is the root: from there Back leaves the app
       } else if (!goingBackRef.current) {
-        if (sameBackLocation(st[st.length - 1], here)) st.pop(); // an in-app "back" button returning where we came from
+        let j = st.length - 1;
+        while (j >= 0 && !sameBackLocation(st[j], here)) j--;
+        if (j >= 0) st.length = j; // returning to a screen we came through (an in-app "back" button): no loop
         else { st.push(prev); if (st.length > 40) st.shift(); }
       }
       goingBackRef.current = false;
     }
     navPrevRef.current = { view, storyId: activeStoryId, chapter: activeChapterIndex };
+    if (__rrSyncHistory) __rrSyncHistory();
   }, [view, activeStoryId]);
   useEffect(() => {
     navPrevRef.current = { ...navPrevRef.current, chapter: activeChapterIndex };
@@ -26181,7 +26190,6 @@ function App() {
     setErrorMsg(null);
     return true;
   };
-  useEffect(() => { if (__rrEnsureGuard) __rrEnsureGuard(); }, [view]);
   const bgNoticeAtRef = useRef({});
   useEffect(() => {
     const onFallback = (ev) => {
@@ -26203,37 +26211,76 @@ function App() {
   }, []);
   useEffect(() => {
     if (typeof window === "undefined" || !window.history || !window.addEventListener) return undefined;
-    const hasGuard = () => { try { return !!(window.history.state && window.history.state.rrGuard); } catch (e) { return false; } };
-    // Keep one extra history entry "in front" so a Back press lands on our handler instead of leaving.
-    // Chrome skips history entries added before the reader has touched the page, so the guard is only
-    // added after the first tap/key (and every later one is added from a page that has been touched).
-    let activated = false;
-    const arm = () => { if (!activated || hasGuard()) return; try { window.history.pushState({ rrGuard: 1 }, ""); } catch (e) { /* ignore */ } };
-    __rrEnsureGuard = arm;
-    if (!hasGuard()) {
-      try { window.history.replaceState({ rrBase: 1 }, ""); } catch (e) { /* ignore */ }
-    }
-    // Touch "activation" only counts at pointerup/touchend/click (not at pointerdown), so the guard is
-    // (re)created from those events: any real tap guarantees the entry is one Chrome won't skip.
+    // `at` = how many entries we added above the one the app was opened on. It always aims at wanted():
+    // one per screen to go back through + one per open window, and on Android one more at the bottom for
+    // "press again to exit" (an iPhone app has no exit, so there a swipe on the bare home does nothing).
+    const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const wanted = () => (navStackRef.current.length || (navNowRef.current.view !== "home" ? 1 : 0)) + __backLayers.length + (ios ? 0 : 1);
+    let at = 0;
+    let activated = false; // Chrome skips entries added before the reader touched the page
+    let traversing = false; // our own history.go() is on its way
+    let holdUntil = 0; // no new entries right after a Back, until the screen has been painted
+    let queued = false, later = null, lost = null;
+    const sync = () => {
+      queued = false;
+      if (!activated || traversing) return;
+      const want = wanted();
+      try {
+        if (want > at) {
+          const wait = holdUntil - Date.now();
+          if (wait > 0) { clearTimeout(later); later = setTimeout(sync, wait); return; }
+          while (at < want) { window.history.pushState({ rr: at + 1 }, ""); at += 1; }
+        } else if (want < at) { // closed from inside the app: drop the entries it no longer needs
+          traversing = true;
+          window.history.go(want - at);
+          at = want;
+          lost = setTimeout(() => { traversing = false; sync(); }, 1500);
+        }
+      } catch (e) { /* ignore */ }
+    };
+    // runs after all the screen's effects, and still before it is painted
+    const schedule = () => { if (!queued) { queued = true; Promise.resolve().then(sync); } };
+    __rrSyncHistory = schedule;
+    try {
+      window.history.scrollRestoration = "manual";
+      window.history.replaceState({ rr: 0 }, "");
+    } catch (e) { /* ignore */ }
+    // Touch "activation" only counts at pointerup/touchend/click (not at pointerdown).
     const GEST = ["pointerup", "touchend", "click", "keydown"];
-    const onGesture = () => { activated = true; arm(); };
+    const onGesture = () => { activated = true; holdUntil = 0; sync(); };
     GEST.forEach((ev) => window.addEventListener(ev, onGesture, true));
-    let rearmTimer = null;
-    const onPop = () => {
-      let handled = false;
-      try { handled = !!(appBackRef.current && appBackRef.current()); } catch (e) { handled = false; }
-      if (handled) { arm(); return; }
-      // Home, nothing open: say so, and leave the guard off for a moment so a second press really exits.
-      showBackExitToast();
-      if (rearmTimer) clearTimeout(rearmTimer);
-      rearmTimer = setTimeout(arm, 2200);
+    const onPop = (e) => {
+      const target = (e && e.state && e.state.rr) || 0;
+      if (traversing) { traversing = false; clearTimeout(lost); at = target; schedule(); return; }
+      if (target > at) { // "forward": there is nothing to re-open, so stay where we are
+        traversing = true;
+        lost = setTimeout(() => { traversing = false; }, 1500);
+        window.history.go(at - target);
+        return;
+      }
+      let steps = at - target;
+      at = target;
+      holdUntil = Date.now() + 450;
+      let handled = true;
+      while (steps-- > 0 && handled) {
+        handled = false;
+        try {
+          // draw the previous screen at once, under the picture the swipe is showing
+          ReactDOM.flushSync(() => { handled = !!(appBackRef.current && appBackRef.current()); });
+        } catch (err) { /* ignore */ }
+      }
+      // home, nothing open: say so, and leave the entry off for a moment so a second press really exits
+      if (!handled) { showBackExitToast(); holdUntil = Date.now() + 2200; }
+      clearTimeout(later);
+      later = setTimeout(sync, Math.max(0, holdUntil - Date.now()));
     };
     window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("popstate", onPop);
       GEST.forEach((ev) => window.removeEventListener(ev, onGesture, true));
-      if (rearmTimer) clearTimeout(rearmTimer);
-      if (__rrEnsureGuard === arm) __rrEnsureGuard = null;
+      clearTimeout(later);
+      clearTimeout(lost);
+      if (__rrSyncHistory === schedule) __rrSyncHistory = null;
     };
   }, []);
 
@@ -38413,7 +38460,10 @@ function createPageCurlController() {
     function onTouchEnd(e) {
       if (e && e.__pageCurlSeen) return;
       if (e) e.__pageCurlSeen = true;
-      if (g && g.kind === "touch") up();
+      if (g && g.kind === "touch") {
+        if (e && e.type === "touchcancel") { g.progress = 0; g.samples = (g.samples || []).slice(0, 1); }
+        up();
+      }
     }
     function onMouseDown(e) {
       if (e.button !== 0) return;
